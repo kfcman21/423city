@@ -1,0 +1,11 @@
+﻿node_modules/
+dist/
+dist-ssr/
+*.local
+logs/
+*.log
+.vercel/
+*.pdf
+3단원_교과서.pdf
+.DS_Store
+Thumbs.db

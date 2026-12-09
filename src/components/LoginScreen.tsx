@@ -1,0 +1,408 @@
+import React, { useState } from 'react';
+import { ShieldCheck, Sparkles, Lock, UserCog, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AVATAR_COLORS, AVATAR_EMOJIS, PIN_ICONS } from '../data/curriculumData';
+import { AppState, StudentState } from '../types';
+import { getDeviceId } from '../store/gameStore';
+
+interface LoginScreenProps {
+  state: AppState;
+  onLoginStudent: (
+    num: number,
+    setup?: { cityName: string; avatarEmoji: string; avatarColor: string; iconPin?: [string, string] },
+  ) => void;
+  onEnterTeacher: () => void;
+}
+
+export const LoginScreen: React.FC<LoginScreenProps> = ({ state, onLoginStudent, onEnterTeacher }) => {
+  const { config, students } = state;
+  const [selectedNum, setSelectedNum] = useState<number | null>(null);
+  const [step, setStep] = useState<'grid' | 'setup' | 'pin_verify' | 'teacher_pin'>('grid');
+  const [cityName, setCityName] = useState('');
+  const [avatarEmoji, setAvatarEmoji] = useState(AVATAR_EMOJIS[0]);
+  const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
+  const [pinDraft, setPinDraft] = useState<string[]>([]);
+  const [teacherPinInput, setTeacherPinInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const numbers = Array.from({ length: config.maxStudents }, (_, i) => i + 1);
+  const deviceId = getDeviceId();
+
+  const handleNumberTap = (num: number) => {
+    setErrorMsg('');
+    const existing: StudentState | undefined = students[num];
+
+    // Lv.1 기기 잠금 체크
+    if (config.authMode === 'device_bind' && existing?.boundDeviceId && existing.boundDeviceId !== deviceId) {
+      setErrorMsg(
+        `${num}번은 다른 태블릿에 잠겨 있어요! 선생님께 '기기 잠금 해제'를 요청하거나 내 번호를 확인해 주세요.`,
+      );
+      return;
+    }
+
+    // 기존 학생 로그인
+    if (existing) {
+      if (config.authMode === 'icon_pin' && existing.iconPin) {
+        setSelectedNum(num);
+        setPinDraft([]);
+        setStep('pin_verify');
+        return;
+      }
+      onLoginStudent(num);
+      return;
+    }
+
+    // 첫 접속 학생: 순수 번호 모드여도 섬 이름·아바타를 3초 만에 정하고 시작 (기본값 프리필)
+    setSelectedNum(num);
+    setCityName(`${num}번의 초록섬`);
+    setAvatarEmoji(AVATAR_EMOJIS[num % AVATAR_EMOJIS.length]);
+    setAvatarColor(AVATAR_COLORS[num % AVATAR_COLORS.length]);
+    setPinDraft([]);
+    setStep('setup');
+  };
+
+  const togglePinIcon = (icon: string) => {
+    setErrorMsg('');
+    if (pinDraft.length >= 2) {
+      setPinDraft([icon]);
+    } else {
+      setPinDraft([...pinDraft, icon]);
+    }
+  };
+
+  const handleCompleteSetup = () => {
+    if (selectedNum === null) return;
+    if (config.authMode === 'icon_pin' && pinDraft.length < 2) {
+      setErrorMsg('비밀 그림 2개를 골라 주세요!');
+      return;
+    }
+    onLoginStudent(selectedNum, {
+      cityName: cityName.trim() || `${selectedNum}번의 초록섬`,
+      avatarEmoji,
+      avatarColor,
+      iconPin: config.authMode === 'icon_pin' ? [pinDraft[0], pinDraft[1]] : undefined,
+    });
+  };
+
+  const handleVerifyPin = () => {
+    if (selectedNum === null) return;
+    const existing = students[selectedNum];
+    if (!existing?.iconPin) {
+      onLoginStudent(selectedNum);
+      return;
+    }
+    if (pinDraft.length === 2 && pinDraft[0] === existing.iconPin[0] && pinDraft[1] === existing.iconPin[1]) {
+      onLoginStudent(selectedNum);
+    } else {
+      setErrorMsg('비밀 그림이 달라요! 다시 골라 보거나 선생님께 초기화를 부탁하세요.');
+      setPinDraft([]);
+    }
+  };
+
+  const handleTeacherSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (teacherPinInput === config.teacherPin) {
+      onEnterTeacher();
+    } else {
+      setErrorMsg(`교사 비밀번호가 달라요. (기본 데모 PIN: ${config.teacherPin})`);
+    }
+  };
+
+  const authModeBadge =
+    config.authMode === 'pure'
+      ? '⚡ 번호 1탭 즉시 입장'
+      : config.authMode === 'device_bind'
+        ? '🔒 번호 + 기기 잠금 모드'
+        : '🎨 번호 + 비밀 그림 2개';
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-sky-100 via-emerald-50 to-amber-50 flex flex-col items-center justify-center p-4 md:p-8">
+      {/* 상단 헤더 */}
+      <div className="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white flex items-center justify-center text-2xl shadow-lg shadow-emerald-200">
+            🏙️
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-800">
+                423 City
+              </h1>
+              <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                4학년 3단원 메타월드
+              </span>
+            </div>
+            <p className="text-xs md:text-sm text-slate-600">
+              {config.className} · 학급 코드 <strong className="text-sky-700">{config.classCode}</strong> ·{' '}
+              <span className="font-semibold text-emerald-700">{authModeBadge}</span>
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={() => {
+            setErrorMsg('');
+            setTeacherPinInput('');
+            setStep(step === 'teacher_pin' ? 'grid' : 'teacher_pin');
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 font-bold text-sm border border-slate-200 shadow-sm transition"
+        >
+          <UserCog className="w-4 h-4 text-indigo-600" />
+          교사 관제실
+        </button>
+      </div>
+
+      {/* 메인 카드 */}
+      <div className="w-full max-w-4xl bg-white/95 backdrop-blur rounded-3xl shadow-xl border border-white/80 p-5 md:p-8">
+        {step === 'grid' && (
+          <>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
+              <div>
+                <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
+                  <span>🤖 안녕! 너의 출석 번호를 눌러 입장해 줘!</span>
+                </h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  다양한 환경과 도시를 탐험하고, 나만의 에코 섬을 25층 행복시로 키워 보세요.
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold self-start">
+                <ShieldCheck className="w-4 h-4" />
+                개인정보 ZERO (이름·이메일 미수집)
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold">
+                ⚠️ {errorMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-7 gap-2.5 md:gap-3">
+              {numbers.map((num) => {
+                const st = students[num];
+                const isLocked =
+                  config.authMode === 'device_bind' && st?.boundDeviceId && st.boundDeviceId !== deviceId;
+                return (
+                  <button
+                    key={num}
+                    onClick={() => handleNumberTap(num)}
+                    className={`group relative flex flex-col items-center justify-center p-3 md:p-4 rounded-2xl border-2 transition-all active:scale-95 ${
+                      st
+                        ? 'bg-gradient-to-b from-emerald-50 to-white border-emerald-200 hover:border-emerald-400 hover:shadow-md'
+                        : 'bg-slate-50/70 border-slate-200 hover:bg-sky-50 hover:border-sky-400 hover:shadow-md'
+                    }`}
+                  >
+                    {st && (
+                      <span
+                        className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white"
+                        title="도시 개설 완료"
+                      />
+                    )}
+                    {isLocked && (
+                      <Lock className="absolute top-1.5 left-1.5 w-3.5 h-3.5 text-amber-500" />
+                    )}
+                    <span className="text-xl md:text-2xl font-black text-slate-800 group-hover:text-sky-700">
+                      {num}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 mt-0.5 truncate max-w-full">
+                      {st ? `${st.avatarEmoji} ${st.cityName}` : '입장하기'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> 이미 도시를 만든 번호 (예: 1, 5, 12번 샘플 이웃 포함)
+                </span>
+              </div>
+              <span>교과서 근거: 초등 사회 4-2 3단원 (p.94~139)</span>
+            </div>
+          </>
+        )}
+
+        {step === 'setup' && selectedNum !== null && (
+          <div className="max-w-lg mx-auto">
+            <button
+              onClick={() => setStep('grid')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 mb-3"
+            >
+              ← 번호 다시 고르기
+            </button>
+            <div className="text-center mb-5">
+              <div
+                className="w-20 h-20 rounded-3xl mx-auto flex items-center justify-center text-4xl shadow-lg border-4 border-white mb-3"
+                style={{ backgroundColor: avatarColor }}
+              >
+                {avatarEmoji}
+              </div>
+              <h2 className="text-2xl font-extrabold text-slate-800">
+                환영해요, <span className="text-emerald-600">{selectedNum}번 시민!</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                실명은 적지 말고, 나만의 멋진 <strong>섬·도시 이름</strong>과 아바타를 골라 주세요.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">🏝️ 나의 섬·도시 이름</label>
+                <input
+                  type="text"
+                  maxLength={14}
+                  value={cityName}
+                  onChange={(e) => setCityName(e.target.value)}
+                  placeholder="예: 초록별섬, 바람행복시"
+                  className="w-full px-4 py-3 rounded-2xl border-2 border-slate-200 focus:border-emerald-500 focus:outline-none font-bold text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">🎭 아바타 고르기</label>
+                <div className="grid grid-cols-6 gap-2">
+                  {AVATAR_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setAvatarEmoji(em)}
+                      className={`p-2 rounded-xl text-2xl border-2 transition ${
+                        avatarEmoji === em ? 'border-emerald-500 bg-emerald-50 scale-105' : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1.5">🎨 아바타 배경색</label>
+                <div className="flex gap-2 flex-wrap">
+                  {AVATAR_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setAvatarColor(c)}
+                      className={`w-9 h-9 rounded-full border-4 transition ${
+                        avatarColor === c ? 'border-slate-800 scale-110' : 'border-white shadow'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {config.authMode === 'icon_pin' && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200">
+                  <label className="block text-xs font-bold text-amber-800 mb-2">
+                    🔐 비밀 그림 2개를 골라 주세요! ({pinDraft.length}/2) : {pinDraft.join(' + ')}
+                  </label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {PIN_ICONS.map((ic) => (
+                      <button
+                        key={ic}
+                        type="button"
+                        onClick={() => togglePinIcon(ic)}
+                        className={`p-2 rounded-xl text-2xl bg-white border-2 ${
+                          pinDraft.includes(ic) ? 'border-amber-500 bg-amber-100' : 'border-amber-100'
+                        }`}
+                      >
+                        {ic}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {errorMsg && <p className="text-xs font-bold text-rose-600">⚠️ {errorMsg}</p>}
+
+              <button
+                onClick={handleCompleteSetup}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-600 hover:to-sky-600 text-white font-extrabold text-base shadow-lg shadow-emerald-200 flex items-center justify-center gap-2 transition"
+              >
+                <Sparkles className="w-5 h-5" />
+                {selectedNum}번으로 423 City 입장하기
+                <ArrowRight className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 'pin_verify' && selectedNum !== null && (
+          <div className="max-w-md mx-auto text-center">
+            <button
+              onClick={() => setStep('grid')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 mb-4 block"
+            >
+              ← 번호 다시 고르기
+            </button>
+            <h2 className="text-2xl font-extrabold text-slate-800 mb-1">{selectedNum}번 비밀 그림 입력</h2>
+            <p className="text-xs text-slate-500 mb-4">
+              처음 정한 그림 2개를 순서대로 눌러 주세요!
+            </p>
+            <div className="h-14 rounded-2xl bg-slate-100 flex items-center justify-center gap-4 text-3xl mb-4 border border-slate-200">
+              <span>{pinDraft[0] ?? '❓'}</span>
+              <span>{pinDraft[1] ?? '❓'}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-2 mb-4">
+              {PIN_ICONS.map((ic) => (
+                <button
+                  key={ic}
+                  type="button"
+                  onClick={() => togglePinIcon(ic)}
+                  className="p-3 rounded-2xl text-2xl bg-white border-2 border-slate-200 hover:border-sky-400 active:scale-95"
+                >
+                  {ic}
+                </button>
+              ))}
+            </div>
+            {errorMsg && <p className="text-xs font-bold text-rose-600 mb-3">⚠️ {errorMsg}</p>}
+            <button
+              onClick={handleVerifyPin}
+              disabled={pinDraft.length < 2}
+              className="w-full py-3 rounded-2xl bg-sky-600 disabled:bg-slate-300 text-white font-extrabold flex items-center justify-center gap-2"
+            >
+              <CheckCircle2 className="w-5 h-5" />
+              입장하기
+            </button>
+          </div>
+        )}
+
+        {step === 'teacher_pin' && (
+          <form onSubmit={handleTeacherSubmit} className="max-w-sm mx-auto text-center py-4">
+            <button
+              type="button"
+              onClick={() => setStep('grid')}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 mb-4 block"
+            >
+              ← 학생 번호 로그인으로
+            </button>
+            <div className="w-14 h-14 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center mx-auto mb-3">
+              <UserCog className="w-7 h-7" />
+            </div>
+            <h2 className="text-xl font-extrabold text-slate-800">교사 관제실 입장</h2>
+            <p className="text-xs text-slate-500 mt-1 mb-4">
+              학급 설정, 1초 미션 승인, 이벤트 카드 발동, 실시간 진도 확인<br />
+              <span className="text-indigo-600 font-bold">(체험용 기본 PIN: {config.teacherPin})</span>
+            </p>
+            <input
+              type="password"
+              value={teacherPinInput}
+              onChange={(e) => setTeacherPinInput(e.target.value)}
+              placeholder="교사 PIN 입력 (4230)"
+              className="w-full px-4 py-3 rounded-2xl border-2 border-slate-200 text-center text-lg font-bold tracking-widest mb-3 focus:border-indigo-500 focus:outline-none"
+            />
+            {errorMsg && <p className="text-xs font-bold text-rose-600 mb-3">⚠️ {errorMsg}</p>}
+            <button
+              type="submit"
+              className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold transition"
+            >
+              관제실 열기
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

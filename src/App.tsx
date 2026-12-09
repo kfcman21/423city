@@ -1,0 +1,914 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  LogOut,
+  Map,
+  ScrollText,
+  Vote,
+  Award,
+  Sparkles,
+  Lock,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  PauseCircle,
+  Zap,
+  Building2,
+} from 'lucide-react';
+import { BADGES, MISSIONS, WORLD_EVENTS } from './data/curriculumData';
+import {
+  AppState,
+  ElectionPoster,
+  JobCard,
+  MissionDef,
+  StudentState,
+  Submission,
+  TileDef,
+} from './types';
+import {
+  calcCityMetrics,
+  createInitialStudent,
+  getDeviceId,
+  loadState,
+  resetAllData,
+  saveState,
+  subscribeState,
+} from './store/gameStore';
+import { LoginScreen } from './components/LoginScreen';
+import { IslandCanvas } from './components/IslandCanvas';
+import { ClassPlaza } from './components/ClassPlaza';
+import { MissionModal } from './components/MissionModal';
+import { ElectionHub } from './components/ElectionHub';
+import { TeacherDashboard } from './components/TeacherDashboard';
+
+const SESSION_STUDENT_KEY = '423city_current_student_num';
+
+export default function App() {
+  const [state, setState] = useState<AppState>(() => loadState());
+  const [viewMode, setViewMode] = useState<'login' | 'student' | 'teacher'>(() => {
+    const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
+    return saved ? 'student' : 'login';
+  });
+  const [currentNumber, setCurrentNumber] = useState<number | null>(() => {
+    const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
+    return saved ? Number(saved) : null;
+  });
+
+  const [mainTab, setMainTab] = useState<'island' | 'plaza' | 'missions' | 'election' | 'profile'>('island');
+  const [plazaSubTarget, setPlazaSubTarget] = useState<'none' | 'station' | 'neighbors' | 'observatory' | 'wuribot'>('none');
+  const [activeMission, setActiveMission] = useState<MissionDef | null>(null);
+  const [chapterFilter, setChapterFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeState((next) => setState(next));
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3600);
+  };
+
+  const commit = (updater: (prev: AppState) => AppState) => {
+    setState((prev) => {
+      const next = updater(prev);
+      saveState(next);
+      return next;
+    });
+  };
+
+  const student: StudentState | null =
+    currentNumber !== null ? (state.students[currentNumber] ?? null) : null;
+
+  const metrics = useMemo(
+    () => (student ? calcCityMetrics(student, state.submissions) : null),
+    [student, state.submissions],
+  );
+
+  // 번호 로그인 처리
+  const handleLoginStudent = (
+    num: number,
+    setup?: { cityName: string; avatarEmoji: string; avatarColor: string; iconPin?: [string, string] },
+  ) => {
+    const deviceId = getDeviceId();
+    commit((prev) => {
+      const existing = prev.students[num];
+      const nextStudent: StudentState = existing
+        ? {
+            ...existing,
+            online: true,
+            lastActiveAt: new Date().toISOString(),
+            boundDeviceId:
+              prev.config.authMode === 'device_bind' ? existing.boundDeviceId || deviceId : existing.boundDeviceId,
+          }
+        : {
+            ...createInitialStudent(num),
+            cityName: setup?.cityName || `${num}번의 초록섬`,
+            avatarEmoji: setup?.avatarEmoji || '🧒',
+            avatarColor: setup?.avatarColor || '#10b981',
+            iconPin: setup?.iconPin,
+            boundDeviceId: prev.config.authMode === 'device_bind' ? deviceId : undefined,
+            online: true,
+          };
+      return {
+        ...prev,
+        students: { ...prev.students, [num]: nextStudent },
+      };
+    });
+    sessionStorage.setItem(SESSION_STUDENT_KEY, String(num));
+    setCurrentNumber(num);
+    setViewMode('student');
+    setMainTab('island');
+    showToast(`🎉 ${num}번 시민, 423 City에 어서 오세요!`);
+  };
+
+  const handleLogout = () => {
+    if (currentNumber !== null) {
+      commit((prev) => {
+        const st = prev.students[currentNumber];
+        if (!st) return prev;
+        return { ...prev, students: { ...prev.students, [currentNumber]: { ...st, online: false } } };
+      });
+    }
+    sessionStorage.removeItem(SESSION_STUDENT_KEY);
+    setCurrentNumber(null);
+    setViewMode('login');
+  };
+
+  // 타일 건설 / 아파트 25층 수직 증축
+  const handlePlaceOrUpgrade = (x: number, y: number, tileDef: TileDef) => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st) return prev;
+      const idx = st.tiles.findIndex((t) => t.x === x && t.y === y);
+      let nextTiles = [...st.tiles];
+      let msg = `🏗️ '${tileDef.name}' 건설 완료!`;
+
+      if (idx >= 0 && tileDef.category === 'housing') {
+        const nextFloor = nextTiles[idx].floors + 1;
+        nextTiles[idx] = { ...nextTiles[idx], floors: nextFloor };
+        msg = `🏢 아파트 ${nextFloor}층 수직 증축 완료! (교과서 p.125)`;
+      } else {
+        nextTiles.push({ x, y, tileId: tileDef.id, floors: 1 });
+      }
+
+      showToast(msg);
+      return {
+        ...prev,
+        students: {
+          ...prev.students,
+          [st.number]: {
+            ...st,
+            coins: st.coins - tileDef.coinCost,
+            ecoLeaves: st.ecoLeaves - tileDef.ecoCost,
+            tiles: nextTiles,
+            lastActiveAt: new Date().toISOString(),
+          },
+        },
+      };
+    });
+  };
+
+  const handleRemoveTile = (x: number, y: number) => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st) return prev;
+      const nextTiles = st.tiles.filter((t) => !(t.x === x && t.y === y));
+      showToast('🗑️ 시설을 정리했어요! (빈 땅으로 복구)');
+      return {
+        ...prev,
+        students: { ...prev.students, [st.number]: { ...st, tiles: nextTiles } },
+      };
+    });
+  };
+
+  // 미션 제출 및 인증 보상 지급
+  const handleSubmitMission = (res: {
+    missionId: string;
+    status: 'approved' | 'pending';
+    payload: Record<string, string>;
+    imageDataUrl?: string;
+    groupMembers?: number[];
+    jobCard?: Omit<JobCard, 'studentNumber'>;
+  }) => {
+    if (!student) return;
+    const mission = MISSIONS.find((m) => m.id === res.missionId);
+    if (!mission) return;
+
+    commit((prev) => {
+      const alreadyApproved = prev.submissions.some(
+        (s) => s.studentNumber === student.number && s.missionId === res.missionId && s.status === 'approved',
+      );
+      const filteredSubs = prev.submissions.filter(
+        (s) => !(s.studentNumber === student.number && s.missionId === res.missionId),
+      );
+
+      const newSub: Submission = {
+        id: 'sub_' + Date.now() + '_' + student.number,
+        studentNumber: student.number,
+        missionId: res.missionId,
+        status: res.status,
+        payload: res.payload,
+        imageDataUrl: res.imageDataUrl,
+        groupMembers: res.groupMembers,
+        teacherStamp: false,
+        submittedAt: new Date().toISOString(),
+      };
+
+      const st = prev.students[student.number];
+      const nextSt: StudentState = { ...st, lastActiveAt: new Date().toISOString() };
+      if (res.jobCard) {
+        nextSt.jobCard = { ...res.jobCard, studentNumber: student.number };
+      }
+      if (res.status === 'approved' && !alreadyApproved) {
+        nextSt.coins += mission.coinReward;
+        nextSt.ecoLeaves += mission.ecoReward;
+        if (mission.badgeId && !nextSt.badges.includes(mission.badgeId)) {
+          nextSt.badges = [...nextSt.badges, mission.badgeId];
+        }
+      }
+
+      return {
+        ...prev,
+        students: { ...prev.students, [student.number]: nextSt },
+        submissions: [newSub, ...filteredSubs],
+      };
+    });
+
+    setActiveMission(null);
+    if (res.status === 'approved') {
+      showToast(`🎉 [${mission.id}] 인증 완료! 🧱+${mission.coinReward} 🍃+${mission.ecoReward} 지급!`);
+    } else {
+      showToast(`📨 [${mission.id}] 선생님 승인 대기열로 전송했어요! 승인되면 보상이 들어와요.`);
+    }
+  };
+
+  // 광장 아바타 이동 / 안전 스탬프 / 도시 여권 / 이웃 응원 / 전망대 클리어
+  const handleMoveAvatar = (x: number, y: number) => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st) return prev;
+      return { ...prev, students: { ...prev.students, [st.number]: { ...st, plazaPos: { x, y } } } };
+    });
+  };
+
+  const handleSendReaction = (text: string) => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st) return prev;
+      return {
+        ...prev,
+        students: { ...prev.students, [st.number]: { ...st, plazaReaction: { text, at: Date.now() } } },
+      };
+    });
+  };
+
+  const handleVisitKoreaCity = (cityId: string) => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st || st.visitedCities.includes(cityId)) return prev;
+      return {
+        ...prev,
+        students: {
+          ...prev.students,
+          [st.number]: {
+            ...st,
+            coins: st.coins + 20,
+            visitedCities: [...st.visitedCities, cityId],
+          },
+        },
+      };
+    });
+    showToast('🚆 도시 여권 스탬프 획득! (+20 코인)');
+  };
+
+  const handleCheerNeighbor = (targetNumber: number, sticker: string, message: string) => {
+    if (!student || targetNumber === student.number) return;
+    commit((prev) => {
+      const me = prev.students[student.number];
+      const target = prev.students[targetNumber];
+      if (!me || !target) return prev;
+      const bonusEco = me.dailyCheersSent < 3 ? 10 : 0;
+      return {
+        ...prev,
+        students: {
+          ...prev.students,
+          [me.number]: {
+            ...me,
+            ecoLeaves: me.ecoLeaves + bonusEco,
+            dailyCheersSent: me.dailyCheersSent + 1,
+          },
+          [target.number]: {
+            ...target,
+            cheersReceived: [
+              { fromNumber: me.number, toNumber: target.number, sticker, message, createdAt: new Date().toISOString() },
+              ...target.cheersReceived,
+            ],
+          },
+        },
+      };
+    });
+    showToast(`❤️ ${targetNumber}번 친구 도시를 응원했어요! (일일 보너스 🍃+10)`);
+  };
+
+  const handleClearObservatory = () => {
+    if (!student) return;
+    commit((prev) => {
+      const st = prev.students[student.number];
+      if (!st) return prev;
+      const firstClear = !st.observatoryCleared;
+      return {
+        ...prev,
+        students: {
+          ...prev.students,
+          [st.number]: {
+            ...st,
+            observatoryCleared: true,
+            coins: firstClear ? st.coins + 120 : st.coins,
+            ecoLeaves: firstClear ? st.ecoLeaves + 20 : st.ecoLeaves,
+          },
+        },
+      };
+    });
+    showToast('🗼 전망대 3층 정복 성공! (+120 코인, +20 에코)');
+  };
+
+  // M14 선거 포스터 저장 & 투표
+  const handleSavePoster = (posterData: Omit<ElectionPoster, 'id' | 'createdAt'>) => {
+    if (!student) return;
+    commit((prev) => {
+      const others = prev.posters.filter((p) => p.candidateNumber !== student.number);
+      const nextPoster: ElectionPoster = {
+        ...posterData,
+        id: 'poster_' + student.number + '_' + Date.now(),
+        createdAt: new Date().toISOString(),
+      };
+      return { ...prev, posters: [nextPoster, ...others] };
+    });
+    showToast('🏛️ 기호 ' + student.number + '번 선거 포스터가 시청 광장에 전시되었어요!');
+  };
+
+  const handleCastVote = (posterId: string) => {
+    if (!student) return;
+    const m14 = MISSIONS.find((m) => m.id === 'M14')!;
+    commit((prev) => {
+      const alreadyApproved = prev.submissions.some(
+        (s) => s.studentNumber === student.number && s.missionId === 'M14' && s.status === 'approved',
+      );
+      const st = prev.students[student.number];
+      const nextSt: StudentState = {
+        ...st,
+        votedPosterId: posterId,
+        coins: alreadyApproved ? st.coins : st.coins + m14.coinReward,
+        ecoLeaves: alreadyApproved ? st.ecoLeaves : st.ecoLeaves + m14.ecoReward,
+        badges:
+          m14.badgeId && !st.badges.includes(m14.badgeId) ? [...st.badges, m14.badgeId] : st.badges,
+      };
+      const nextSubs = alreadyApproved
+        ? prev.submissions
+        : [
+            {
+              id: 'sub_m14_' + student.number,
+              studentNumber: student.number,
+              missionId: 'M14',
+              status: 'approved' as const,
+              payload: { summary: '행복시 시장 선거 투표 및 참여 완료' },
+              teacherStamp: false,
+              submittedAt: new Date().toISOString(),
+            },
+            ...prev.submissions,
+          ];
+      return {
+        ...prev,
+        students: { ...prev.students, [student.number]: nextSt },
+        submissions: nextSubs,
+        votes: { ...prev.votes, [student.number]: posterId },
+      };
+    });
+    showToast('🗳️ 소중한 한 표 완료! [M14 행복시 시장 선거] 미션이 인증되었습니다!');
+  };
+
+  // 교사 관제 액션들
+  const handleReviewSubmission = (
+    subId: string,
+    decision: 'approved' | 'revision',
+    stamp = false,
+    feedback?: string,
+  ) => {
+    commit((prev) => {
+      const targetSub = prev.submissions.find((s) => s.id === subId);
+      if (!targetSub) return prev;
+      const mission = MISSIONS.find((m) => m.id === targetSub.missionId);
+      const affectedNumbers =
+        decision === 'approved' && targetSub.groupMembers && targetSub.groupMembers.length > 0
+          ? targetSub.groupMembers
+          : [targetSub.studentNumber];
+
+      const nextStudents = { ...prev.students };
+      const extraSubs: Submission[] = [];
+
+      if (decision === 'approved' && mission) {
+        for (const num of affectedNumbers) {
+          const st = nextStudents[num] || createInitialStudent(num);
+          const already = prev.submissions.some(
+            (s) => s.studentNumber === num && s.missionId === mission.id && s.status === 'approved',
+          );
+          nextStudents[num] = {
+            ...st,
+            coins: already ? st.coins : st.coins + mission.coinReward,
+            ecoLeaves: (already ? st.ecoLeaves : st.ecoLeaves + mission.ecoReward) + (stamp ? 20 : 0),
+            badges:
+              mission.badgeId && !st.badges.includes(mission.badgeId)
+                ? [...st.badges, mission.badgeId]
+                : st.badges,
+          };
+          if (num !== targetSub.studentNumber && !already) {
+            extraSubs.push({
+              ...targetSub,
+              id: `sub_grp_${Date.now()}_${num}`,
+              studentNumber: num,
+              status: 'approved',
+              teacherStamp: stamp,
+              teacherFeedback: feedback,
+            });
+          }
+        }
+      }
+
+      const nextSubs = prev.submissions.map((s) =>
+        s.id === subId ? { ...s, status: decision, teacherStamp: stamp, teacherFeedback: feedback } : s,
+      );
+
+      return {
+        ...prev,
+        students: nextStudents,
+        submissions: [...extraSubs, ...nextSubs],
+      };
+    });
+    showToast(decision === 'approved' ? '✅ 승인 및 보상 지급 완료!' : '💬 보완 요청을 전송했습니다.');
+  };
+
+  const handleApproveAllPending = () => {
+    const pendingIds = state.submissions.filter((s) => s.status === 'pending').map((s) => s.id);
+    pendingIds.forEach((id) => handleReviewSubmission(id, 'approved', false));
+  };
+
+  const handleTriggerEvent = (eventId: string) => {
+    const ev = WORLD_EVENTS.find((e) => e.id === eventId);
+    if (!ev) return;
+    commit((prev) => {
+      const nextStudents = { ...prev.students };
+      const applied: number[] = [];
+      Object.values(nextStudents).forEach((st) => {
+        const hasRequired = st.tiles.some((t) => ev.requiredTileIds.includes(t.tileId));
+        if (hasRequired) {
+          applied.push(st.number);
+          nextStudents[st.number] = {
+            ...st,
+            coins: st.coins + ev.bonusCoins,
+            ecoLeaves: st.ecoLeaves + ev.bonusEco,
+          };
+        }
+      });
+      return {
+        ...prev,
+        students: nextStudents,
+        config: {
+          ...prev.config,
+          activeEvent: { eventId, triggeredAt: new Date().toISOString(), appliedToNumbers: applied },
+        },
+      };
+    });
+    showToast(`⚡ [${ev.title}] 이벤트 카드가 학급 전체에 발동되었습니다!`);
+  };
+
+  // 뷰 분기
+  if (viewMode === 'teacher') {
+    return (
+      <>
+        <TeacherDashboard
+          state={state}
+          onUpdateConfig={(patch) => commit((prev) => ({ ...prev, config: { ...prev.config, ...patch } }))}
+          onReviewSubmission={handleReviewSubmission}
+          onApproveAllPending={handleApproveAllPending}
+          onTriggerEvent={handleTriggerEvent}
+          onUnlockDevice={(num) => {
+            commit((prev) => {
+              const st = prev.students[num];
+              if (!st) return prev;
+              return {
+                ...prev,
+                students: { ...prev.students, [num]: { ...st, boundDeviceId: undefined, iconPin: undefined } },
+              };
+            });
+            showToast(`🔓 ${num}번 학생의 기기 잠금 및 그림 PIN이 초기화되었습니다.`);
+          }}
+          onResetAll={() => {
+            setState(resetAllData());
+            showToast('🔄 데모 데이터가 초기화되었습니다.');
+          }}
+          onExit={() => setViewMode('login')}
+        />
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 text-white text-sm font-extrabold shadow-2xl">
+            {toast}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (viewMode === 'login' || !student || !metrics) {
+    return (
+      <LoginScreen
+        state={state}
+        onLoginStudent={handleLoginStudent}
+        onEnterTeacher={() => setViewMode('teacher')}
+      />
+    );
+  }
+
+  const activeEvDef = state.config.activeEvent
+    ? WORLD_EVENTS.find((e) => e.id === state.config.activeEvent!.eventId)
+    : null;
+  const studentGotEventBonus =
+    activeEvDef && state.config.activeEvent?.appliedToNumbers.includes(student.number);
+
+  const visibleMissions =
+    chapterFilter === 0 ? MISSIONS : MISSIONS.filter((m) => m.chapter === chapterFilter);
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-sky-50 via-emerald-50/40 to-slate-100 pb-24">
+      {/* 교사 집중 일시정지 오버레이 */}
+      {state.config.isPaused && (
+        <div className="fixed inset-0 z-50 bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center text-white p-6 text-center">
+          <PauseCircle className="w-20 h-20 text-amber-400 mb-4 animate-bounce" />
+          <h2 className="text-3xl md:text-4xl font-black mb-2">👀 잠깐! 선생님을 보세요!</h2>
+          <p className="text-base md:text-lg text-slate-300 max-w-md">
+            선생님의 중요한 설명이 끝날 때까지 화면이 잠시 쉬고 있어요. 설명을 잘 듣고 다시 행복시를 만들어 봐요! 🤖
+          </p>
+        </div>
+      )}
+
+      {/* 상단 HUD 헤더 */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
+        <div className="max-w-6xl mx-auto px-3 md:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          {/* 좌측: 번호 & 도시 프로필 */}
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-10 h-10 rounded-2xl flex items-center justify-center text-xl text-white shadow border-2 border-white shrink-0"
+              style={{ backgroundColor: student.avatarColor }}
+            >
+              {student.avatarEmoji}
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-black text-sm md:text-base text-slate-800">
+                  {student.number}번 · {student.cityName}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">
+                  Lv.{metrics.level} {metrics.levelTitle}
+                </span>
+              </div>
+              {/* 발전 / 생태 / 인구 3대 지표 */}
+              <div className="flex items-center gap-2 text-[11px] font-extrabold mt-0.5">
+                <span className="text-sky-700">🏗️ 발전 {metrics.devScore}</span>
+                <span className={metrics.ecoScore < 30 ? 'text-rose-600 animate-pulse' : 'text-emerald-700'}>
+                  🌿 생태 {metrics.ecoScore}
+                </span>
+                <span className="text-amber-700">👨‍👩‍👧‍👦 인구 {metrics.population}명</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 우측: 이중 재화 & 로그아웃 */}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-black text-amber-800">
+              <span>🧱 {student.coins}</span>
+            </div>
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-black text-emerald-800">
+              <span>🍃 {student.ecoLeaves}</span>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+              title="번호 바꾸기 / 나가기"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* 메인 컨테이너 */}
+      <main className="max-w-6xl mx-auto px-3 md:px-5 pt-4 space-y-4">
+        {/* 실시간 이벤트 카드 배너 (교사 발동 시) */}
+        {activeEvDef && (
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-100 via-yellow-50 to-emerald-100 border-2 border-amber-300 shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="text-2xl">{activeEvDef.emoji}</span>
+              <div>
+                <div className="text-xs md:text-sm font-black text-slate-800 flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-amber-600" />
+                  [학급 이벤트 발동!] {activeEvDef.title} ({activeEvDef.textbookRef})
+                </div>
+                <p className="text-xs font-bold text-slate-700 mt-0.5">
+                  {studentGotEventBonus ? `🎉 ${activeEvDef.bonusMessage}` : `💡 ${activeEvDef.warningMessage}`}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 뷰 1: 개인 메타 공간 (나의 섬 → 나의 도시) */}
+        {mainTab === 'island' && (
+          <IslandCanvas
+            student={student}
+            metrics={metrics}
+            onPlaceOrUpgrade={handlePlaceOrUpgrade}
+            onRemoveTile={handleRemoveTile}
+            onNotify={showToast}
+          />
+        )}
+
+        {/* 뷰 2: 학급 공용 메타 공간 (우리 반 행복시 광장) */}
+        {mainTab === 'plaza' && (
+          <ClassPlaza
+            state={state}
+            student={student}
+            initialSubModal={plazaSubTarget}
+            onMoveAvatar={handleMoveAvatar}
+            onSendReaction={handleSendReaction}
+            onVisitKoreaCity={handleVisitKoreaCity}
+            onCheerNeighbor={handleCheerNeighbor}
+            onClearObservatory={handleClearObservatory}
+            onOpenElection={() => setMainTab('election')}
+          />
+        )}
+
+        {/* 뷰 3: 4학년 3단원 14개 미션 보드 */}
+        {mainTab === 'missions' && (
+          <div className="space-y-4">
+            <div className="bg-white rounded-3xl p-4 md:p-5 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg md:text-xl font-black text-slate-800">
+                  📜 4학년 3단원 미션 인증 보드 ({metrics.completedMissionCount}/{MISSIONS.length} 완료)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  미션을 인증할 때마다 건축 코인(🧱)과 에코 리프(🍃), 교과 배지를 모아 내 도시를 키워 보세요!
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 0, label: '전체' },
+                  { id: 1, label: 'Ch.1 환경 탐정' },
+                  { id: 2, label: 'Ch.2 조화 개발' },
+                  { id: 3, label: 'Ch.3 수직 시티' },
+                  { id: 4, label: 'Ch.4 전망대·선거' },
+                ].map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => setChapterFilter(c.id as typeof chapterFilter)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${
+                      chapterFilter === c.id
+                        ? 'bg-emerald-500 text-white shadow-sm'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {visibleMissions.map((mission) => {
+                const locked = mission.order > state.config.unlockedMissionOrder;
+                const sub = state.submissions.find(
+                  (s) => s.studentNumber === student.number && s.missionId === mission.id,
+                );
+                return (
+                  <button
+                    key={mission.id}
+                    disabled={locked}
+                    onClick={() => setActiveMission(mission)}
+                    className={`text-left p-4 rounded-2xl border-2 transition-all flex flex-col justify-between gap-2.5 ${
+                      locked
+                        ? 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed'
+                        : sub?.status === 'approved'
+                          ? 'bg-emerald-50/70 border-emerald-300 hover:shadow-md'
+                          : sub?.status === 'pending'
+                            ? 'bg-amber-50/70 border-amber-300 hover:shadow-md'
+                            : 'bg-white border-slate-200 hover:border-sky-400 hover:shadow-md'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-[11px] font-black text-sky-700">
+                          {mission.id} · {mission.textbookPages}
+                        </span>
+                        {locked ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-black">
+                            <Lock className="w-3 h-3" /> 차시 잠금
+                          </span>
+                        ) : sub?.status === 'approved' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black">
+                            <CheckCircle2 className="w-3 h-3" /> 인증 완료
+                          </span>
+                        ) : sub?.status === 'pending' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black">
+                            <Clock className="w-3 h-3" /> 승인 대기
+                          </span>
+                        ) : sub?.status === 'revision' ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                            <AlertCircle className="w-3 h-3" /> 보완 필요
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-black">
+                            도전하기 →
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-extrabold text-sm md:text-base text-slate-800">{mission.title}</h3>
+                      <p className="text-xs text-slate-500 mt-0.5">{mission.subtitle}</p>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-bold pt-2 border-t border-slate-100">
+                      <span className="text-slate-500">{mission.chapterTitle}</span>
+                      <span className="text-amber-700">
+                        🧱+{mission.coinReward} · 🍃+{mission.ecoReward}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 뷰 4: 행복시 시장 선거 */}
+        {mainTab === 'election' && (
+          <ElectionHub
+            state={state}
+            student={student}
+            onSavePoster={handleSavePoster}
+            onCastVote={handleCastVote}
+          />
+        )}
+
+        {/* 뷰 5: 내 프로필·배지·직업 명함·응원함 */}
+        {mainTab === 'profile' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 배지 컬렉션 */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+              <h2 className="font-black text-base text-slate-800 flex items-center gap-1.5">
+                <Award className="w-5 h-5 text-amber-500" />
+                나의 3단원 교과 배지 ({student.badges.length}/{Object.keys(BADGES).length})
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {Object.entries(BADGES).map(([id, b]) => {
+                  const owned = student.badges.includes(id);
+                  return (
+                    <div
+                      key={id}
+                      className={`p-2.5 rounded-2xl border text-center ${
+                        owned ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200 opacity-45 grayscale'
+                      }`}
+                    >
+                      <div className="text-2xl">{b.emoji}</div>
+                      <div className="text-xs font-extrabold text-slate-800 mt-1">{b.name}</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5 leading-tight">{b.desc}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {/* 나의 도시 직업 명함 (M11) */}
+              <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+                <h2 className="font-black text-base text-slate-800">🪪 나의 도시 직업 명함 (M11)</h2>
+                {student.jobCard ? (
+                  <div
+                    className="rounded-2xl p-4 text-white shadow-lg"
+                    style={{ background: `linear-gradient(135deg, ${student.jobCard.color}, #1e293b)` }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold opacity-85">423 CITY 공식 명함</span>
+                      <span className="text-2xl">{student.jobCard.emoji}</span>
+                    </div>
+                    <div className="text-lg font-black mt-1">{student.jobCard.jobTitle}</div>
+                    <div className="text-xs opacity-90 font-semibold">
+                      {student.number}번 시민 · {student.jobCard.workplace}
+                    </div>
+                    <div className="text-xs bg-white/15 rounded-xl p-2 mt-2">{student.jobCard.roleDesc}</div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    아직 직업 명함이 없어요! 미션 보드에서 <strong>M11(도시 직업 명함)</strong>을 완료하면 여기에 전시돼요.
+                  </p>
+                )}
+              </div>
+
+              {/* 친구들에게 받은 응원 스티커함 */}
+              <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm space-y-3">
+                <h2 className="font-black text-base text-slate-800">
+                  ❤️ 이웃에게 받은 응원 ({student.cheersReceived.length}개)
+                </h2>
+                {student.cheersReceived.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    우리 반 행복시 광장에서 이웃 도시를 방문하고 응원을 주고받아 보세요!
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
+                    {student.cheersReceived.map((c, idx) => (
+                      <div key={idx} className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-900">
+                        {c.sticker} <strong>{c.fromNumber}번 친구:</strong> {c.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* 하단 고정 독 네비게이션 */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-lg">
+        <div className="max-w-3xl mx-auto px-2 py-2 grid grid-cols-5 gap-1">
+          {[
+            { id: 'island', icon: Building2, label: '나의 섬·도시' },
+            { id: 'plaza', icon: Map, label: '행복시 광장' },
+            { id: 'missions', icon: ScrollText, label: `미션 (${metrics.completedMissionCount}/14)` },
+            { id: 'election', icon: Vote, label: '시장 선거' },
+            { id: 'profile', icon: Award, label: '배지·명함' },
+          ].map((nav) => {
+            const Icon = nav.icon;
+            const active = mainTab === nav.id;
+            return (
+              <button
+                key={nav.id}
+                onClick={() => {
+                  setPlazaSubTarget('none');
+                  setMainTab(nav.id as typeof mainTab);
+                }}
+                className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${
+                  active ? 'bg-emerald-500 text-white shadow-md scale-[1.02]' : 'text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] md:text-xs font-extrabold mt-0.5 truncate">{nav.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* 플로팅 인공지능 우리봇 버튼 */}
+      <button
+        onClick={() => {
+          setMainTab('plaza');
+          setPlazaSubTarget('wuribot');
+        }}
+        className="fixed bottom-20 right-4 z-30 w-13 h-13 px-3.5 py-2.5 rounded-full bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-xl hover:scale-105 transition flex items-center gap-1.5 font-extrabold text-xs border-2 border-white"
+      >
+        <span className="text-lg">🤖</span>
+        <span className="hidden sm:inline">우리봇 힌트</span>
+      </button>
+
+      {/* 미션 모달 */}
+      {activeMission && (
+        <MissionModal
+          mission={activeMission}
+          student={student}
+          metrics={metrics}
+          maxStudents={state.config.maxStudents}
+          existingSubmission={state.submissions.find(
+            (s) => s.studentNumber === student.number && s.missionId === activeMission.id,
+          )}
+          onClose={() => setActiveMission(null)}
+          onSubmitMission={handleSubmitMission}
+          onOpenElection={() => setMainTab('election')}
+          onOpenObservatory={() => {
+            setMainTab('plaza');
+            setPlazaSubTarget('observatory');
+          }}
+        />
+      )}
+
+      {/* 토스트 알림 */}
+      {toast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-slate-900/95 text-white text-xs md:text-sm font-extrabold shadow-2xl flex items-center gap-2 border border-white/15">
+          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+    </div>
+  );
+}
