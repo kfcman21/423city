@@ -172,9 +172,30 @@ export interface ActiveWorldEvent {
   appliedToNumbers: number[];
 }
 
+export interface TeacherAccount {
+  id: string;
+  username: string;
+  password: string;
+  displayName: string;
+  schoolName: string;
+  createdAt: string;
+}
+
+export interface ClassroomSummary {
+  classCode: string;
+  className: string;
+  teacherId: string;
+  teacherName: string;
+  maxStudents: number;
+  authMode: AuthMode;
+  createdAt: string;
+}
+
 export interface ClassConfig {
   className: string;
   classCode: string;
+  teacherId?: string;
+  teacherName?: string;
   maxStudents: number;
   authMode: AuthMode;
   unlockedMissionOrder: number; // 1~14

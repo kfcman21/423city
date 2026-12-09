@@ -1,28 +1,49 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Sparkles, Lock, UserCog, ArrowRight, CheckCircle2 } from 'lucide-react';
+import {
+  ShieldCheck,
+  Sparkles,
+  Lock,
+  UserCog,
+  ArrowRight,
+  CheckCircle2,
+  BookOpen,
+  FileText,
+  KeyRound,
+} from 'lucide-react';
 import { AVATAR_COLORS, AVATAR_EMOJIS, PIN_ICONS } from '../data/curriculumData';
 import { AppState, StudentState } from '../types';
 import { getDeviceId } from '../store/gameStore';
+import { findClassroomByCode, loadClassrooms } from '../store/authStore';
 
 interface LoginScreenProps {
   state: AppState;
+  onSelectClassCode: (code: string) => void;
   onLoginStudent: (
     num: number,
     setup?: { cityName: string; avatarEmoji: string; avatarColor: string; iconPin?: [string, string] },
   ) => void;
-  onEnterTeacher: () => void;
+  onEnterTeacherPortal: () => void;
+  onOpenStudentHandout: () => void;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ state, onLoginStudent, onEnterTeacher }) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  state,
+  onSelectClassCode,
+  onLoginStudent,
+  onEnterTeacherPortal,
+  onOpenStudentHandout,
+}) => {
   const { config, students } = state;
   const [selectedNum, setSelectedNum] = useState<number | null>(null);
-  const [step, setStep] = useState<'grid' | 'setup' | 'pin_verify' | 'teacher_pin'>('grid');
+  const [step, setStep] = useState<'grid' | 'setup' | 'pin_verify'>('grid');
   const [cityName, setCityName] = useState('');
   const [avatarEmoji, setAvatarEmoji] = useState(AVATAR_EMOJIS[0]);
   const [avatarColor, setAvatarColor] = useState(AVATAR_COLORS[0]);
   const [pinDraft, setPinDraft] = useState<string[]>([]);
-  const [teacherPinInput, setTeacherPinInput] = useState('');
+  const [codeInput, setCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const availableClassrooms = loadClassrooms();
 
   const numbers = Array.from({ length: config.maxStudents }, (_, i) => i + 1);
   const deviceId = getDeviceId();
@@ -98,13 +119,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ state, onLoginStudent,
     }
   };
 
-  const handleTeacherSubmit = (e: React.FormEvent) => {
+  const handleSwitchClass = (e: React.FormEvent) => {
     e.preventDefault();
-    if (teacherPinInput === config.teacherPin) {
-      onEnterTeacher();
-    } else {
-      setErrorMsg(`교사 비밀번호가 달라요. (기본 데모 PIN: ${config.teacherPin})`);
+    setErrorMsg('');
+    const found = findClassroomByCode(codeInput);
+    if (!found) {
+      setErrorMsg(`학급 코드 '${codeInput.toUpperCase()}' 교실을 찾을 수 없어요. 선생님께 코드를 확인해 주세요!`);
+      return;
     }
+    onSelectClassCode(found.classCode);
+    setCodeInput('');
   };
 
   const authModeBadge =
@@ -138,23 +162,100 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ state, onLoginStudent,
           </div>
         </div>
 
-        <button
-          onClick={() => {
-            setErrorMsg('');
-            setTeacherPinInput('');
-            setStep(step === 'teacher_pin' ? 'grid' : 'teacher_pin');
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 font-bold text-sm border border-slate-200 shadow-sm transition"
-        >
-          <UserCog className="w-4 h-4 text-indigo-600" />
-          교사 관제실
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={onOpenStudentHandout}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-extrabold text-xs md:text-sm border border-emerald-200 shadow-sm transition"
+          >
+            <FileText className="w-4 h-4 text-emerald-600" />
+            학생 활동 안내지
+          </button>
+          <button
+            onClick={onEnterTeacherPortal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs md:text-sm shadow-md transition"
+          >
+            <UserCog className="w-4 h-4" />
+            교사 회원가입 · 교실 개설
+          </button>
+        </div>
+      </div>
+
+      {/* 학급 코드 선택 / 입력 바 */}
+      <div className="w-full max-w-4xl mb-4 bg-white/90 rounded-2xl p-3 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-extrabold text-slate-600 inline-flex items-center gap-1">
+            <KeyRound className="w-3.5 h-3.5 text-sky-600" /> 우리 반 선택:
+          </span>
+          {availableClassrooms.map((cls) => (
+            <button
+              key={cls.classCode}
+              type="button"
+              onClick={() => onSelectClassCode(cls.classCode)}
+              className={`px-2.5 py-1 rounded-lg font-extrabold border transition ${
+                cls.classCode === config.classCode
+                  ? 'bg-sky-600 text-white border-sky-700 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-sky-300'
+              }`}
+            >
+              {cls.className} ({cls.classCode})
+            </button>
+          ))}
+        </div>
+        <form onSubmit={handleSwitchClass} className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={codeInput}
+            onChange={(e) => setCodeInput(e.target.value)}
+            placeholder="학급 코드 입력"
+            className="w-28 sm:w-32 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold uppercase"
+          />
+          <button
+            type="submit"
+            className="px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-extrabold hover:bg-slate-700"
+          >
+            이동
+          </button>
+        </form>
       </div>
 
       {/* 메인 카드 */}
       <div className="w-full max-w-4xl bg-white/95 backdrop-blur rounded-3xl shadow-xl border border-white/80 p-5 md:p-8">
         {step === 'grid' && (
           <>
+            {/* 학생용 4단계 활동 안내 요약 카드 */}
+            <div className="mb-5 p-4 rounded-2xl bg-gradient-to-r from-sky-50 via-emerald-50 to-indigo-50 border border-sky-200">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div className="text-xs md:text-sm font-black text-slate-800 flex items-center gap-1.5">
+                  <BookOpen className="w-4 h-4 text-emerald-600" />
+                  📢 4학년 3단원 「423 City」 학생 활동 안내 (이렇게 참여해요!)
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenStudentHandout}
+                  className="text-[11px] font-extrabold text-indigo-700 hover:underline"
+                >
+                  전체 14개 미션 안내지 보기 →
+                </button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px] md:text-xs">
+                <div className="p-2.5 rounded-xl bg-white/90 border border-sky-100">
+                  <div className="font-black text-sky-700">1단계 · 번호 입장</div>
+                  <div className="text-slate-600 mt-0.5">이름 없이 내 출석 번호만 눌러 시작!</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white/90 border border-emerald-100">
+                  <div className="font-black text-emerald-700">2단계 · 미션 인증</div>
+                  <div className="text-slate-600 mt-0.5">교과서 돋보기 읽고 M01~M14 인증!</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white/90 border border-amber-100">
+                  <div className="font-black text-amber-700">3단계 · 3D 도시 건설</div>
+                  <div className="text-slate-600 mt-0.5">25층 아파트 + 친환경 시설로 조화 보너스!</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white/90 border border-indigo-100">
+                  <div className="font-black text-indigo-700">4단계 · 광장·선거</div>
+                  <div className="text-slate-600 mt-0.5">전국 여행·이웃 응원·행복시 시장 투표!</div>
+                </div>
+              </div>
+            </div>
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-6">
               <div>
                 <h2 className="text-xl md:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
@@ -367,40 +468,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ state, onLoginStudent,
               입장하기
             </button>
           </div>
-        )}
-
-        {step === 'teacher_pin' && (
-          <form onSubmit={handleTeacherSubmit} className="max-w-sm mx-auto text-center py-4">
-            <button
-              type="button"
-              onClick={() => setStep('grid')}
-              className="text-xs font-bold text-slate-500 hover:text-slate-800 mb-4 block"
-            >
-              ← 학생 번호 로그인으로
-            </button>
-            <div className="w-14 h-14 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center mx-auto mb-3">
-              <UserCog className="w-7 h-7" />
-            </div>
-            <h2 className="text-xl font-extrabold text-slate-800">교사 관제실 입장</h2>
-            <p className="text-xs text-slate-500 mt-1 mb-4">
-              학급 설정, 1초 미션 승인, 이벤트 카드 발동, 실시간 진도 확인<br />
-              <span className="text-indigo-600 font-bold">(체험용 기본 PIN: {config.teacherPin})</span>
-            </p>
-            <input
-              type="password"
-              value={teacherPinInput}
-              onChange={(e) => setTeacherPinInput(e.target.value)}
-              placeholder="교사 PIN 입력 (4230)"
-              className="w-full px-4 py-3 rounded-2xl border-2 border-slate-200 text-center text-lg font-bold tracking-widest mb-3 focus:border-indigo-500 focus:outline-none"
-            />
-            {errorMsg && <p className="text-xs font-bold text-rose-600 mb-3">⚠️ {errorMsg}</p>}
-            <button
-              type="submit"
-              className="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold transition"
-            >
-              관제실 열기
-            </button>
-          </form>
         )}
       </div>
     </div>

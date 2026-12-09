@@ -14,10 +14,12 @@ import {
   Zap,
   AlertCircle,
   Trophy,
+  FileText,
 } from 'lucide-react';
 import { MISSIONS, WORLD_EVENTS } from '../data/curriculumData';
 import { AppState, AuthMode } from '../types';
 import { calcCityMetrics, exportClassReportCSV, getClassObservatoryProgress } from '../store/gameStore';
+import { getClassroomUrl } from '../store/authStore';
 
 interface TeacherDashboardProps {
   state: AppState;
@@ -27,6 +29,7 @@ interface TeacherDashboardProps {
   onTriggerEvent: (eventId: string) => void;
   onUnlockDevice: (studentNumber: number) => void;
   onResetAll: () => void;
+  onOpenHandout: () => void;
   onExit: () => void;
 }
 
@@ -38,6 +41,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   onTriggerEvent,
   onUnlockDevice,
   onResetAll,
+  onOpenHandout,
   onExit,
 }) => {
   const [tab, setTab] = useState<'queue' | 'matrix' | 'live' | 'settings' | 'tv'>('queue');
@@ -47,7 +51,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   const allStudents = Object.values(state.students).sort((a, b) => a.number - b.number);
   const obsProgress = getClassObservatoryProgress(state);
 
-  const shareUrl = typeof window !== 'undefined' ? window.location.origin : 'https://423city.vercel.app';
+  const shareUrl = getClassroomUrl(state.config.classCode);
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(shareUrl)}`;
 
   const handleDownloadCSV = () => {
@@ -99,6 +103,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={onOpenHandout}
+              className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-extrabold flex items-center gap-1.5 shadow"
+            >
+              <FileText className="w-4 h-4" /> 학생 활동 안내지(QR·인쇄)
+            </button>
             <button
               onClick={() => onUpdateConfig({ isPaused: !state.config.isPaused })}
               className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition ${

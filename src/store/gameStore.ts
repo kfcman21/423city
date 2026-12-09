@@ -9,9 +9,13 @@ import {
   Submission,
 } from '../types';
 
-const STORAGE_KEY = '423city_state_v1';
+const DEFAULT_CLASS_CODE = '423-HAPPY';
 const DEVICE_KEY = '423city_device_id';
 const CHANNEL_NAME = '423city_sync_channel';
+
+function getRoomStorageKey(classCode: string): string {
+  return `423city_room_${classCode.trim().toUpperCase()}`;
+}
 
 export function getDeviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -216,12 +220,64 @@ function createSeedState(): AppState {
   };
 }
 
-export function loadState(): AppState {
+export function createEmptyClassState(opts: {
+  classCode: string;
+  className: string;
+  teacherId?: string;
+  teacherName?: string;
+  maxStudents: number;
+  authMode: AppState['config']['authMode'];
+  unlockedMissionOrder: number;
+  includeDemoNeighbors?: boolean;
+}): AppState {
+  if (opts.includeDemoNeighbors) {
+    const seed = createSeedState();
+    return {
+      ...seed,
+      config: {
+        ...seed.config,
+        classCode: opts.classCode,
+        className: opts.className,
+        teacherId: opts.teacherId,
+        teacherName: opts.teacherName,
+        maxStudents: opts.maxStudents,
+        authMode: opts.authMode,
+        unlockedMissionOrder: opts.unlockedMissionOrder,
+      },
+    };
+  }
+  return {
+    config: {
+      className: opts.className,
+      classCode: opts.classCode,
+      teacherId: opts.teacherId,
+      teacherName: opts.teacherName,
+      maxStudents: opts.maxStudents,
+      authMode: opts.authMode,
+      unlockedMissionOrder: opts.unlockedMissionOrder,
+      isPaused: false,
+      teacherPin: '4230',
+      electionRevealed: false,
+    },
+    students: {},
+    submissions: [],
+    posters: [],
+    votes: {},
+  };
+}
+
+export function loadState(classCode = DEFAULT_CLASS_CODE): AppState {
+  const key = getRoomStorageKey(classCode);
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) {
+      // 기본 데모 교실인 경우 시드 데이터 생성
       const seed = createSeedState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      if (classCode.toUpperCase() !== DEFAULT_CLASS_CODE) {
+        seed.config.classCode = classCode.toUpperCase();
+        seed.config.className = `${classCode.toUpperCase()} 교실`;
+      }
+      localStorage.setItem(key, JSON.stringify(seed));
       return seed;
     }
     return JSON.parse(raw) as AppState;
@@ -235,16 +291,25 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   channel = new BroadcastChannel(CHANNEL_NAME);
 }
 
-export function saveState(state: AppState): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  channel?.postMessage({ type: 'STATE_UPDATE', timestamp: Date.now() });
+export function saveState(state: AppState, classCode?: string): void {
+  const code = (classCode || state.config.classCode || DEFAULT_CLASS_CODE).toUpperCase();
+  const key = getRoomStorageKey(code);
+  localStorage.setItem(key, JSON.stringify(state));
+  channel?.postMessage({ type: 'STATE_UPDATE', classCode: code, timestamp: Date.now() });
 }
 
-export function subscribeState(callback: (state: AppState) => void): () => void {
+export function subscribeState(callback: (state: AppState) => void, classCode = DEFAULT_CLASS_CODE): () => void {
+  const code = classCode.toUpperCase();
+  const key = getRoomStorageKey(code);
   const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) callback(loadState());
+    if (e.key === key) callback(loadState(code));
   };
-  const onMsg = () => callback(loadState());
+  const onMsg = (e: MessageEvent) => {
+    const data = e.data as { classCode?: string } | undefined;
+    if (!data?.classCode || data.classCode === code) {
+      callback(loadState(code));
+    }
+  };
   window.addEventListener('storage', onStorage);
   channel?.addEventListener('message', onMsg);
   return () => {
@@ -253,9 +318,19 @@ export function subscribeState(callback: (state: AppState) => void): () => void 
   };
 }
 
-export function resetAllData(): AppState {
-  const seed = createSeedState();
-  saveState(seed);
+export function resetAllData(classCode = DEFAULT_CLASS_CODE): AppState {
+  const prev = loadState(classCode);
+  const seed = createEmptyClassState({
+    classCode: prev.config.classCode,
+    className: prev.config.className,
+    teacherId: prev.config.teacherId,
+    teacherName: prev.config.teacherName,
+    maxStudents: prev.config.maxStudents,
+    authMode: prev.config.authMode,
+    unlockedMissionOrder: prev.config.unlockedMissionOrder,
+    includeDemoNeighbors: classCode.toUpperCase() === DEFAULT_CLASS_CODE,
+  });
+  saveState(seed, classCode);
   return seed;
 }
 

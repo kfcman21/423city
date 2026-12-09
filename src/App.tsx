@@ -41,15 +41,29 @@ import { ElectionHub } from './components/ElectionHub';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { TripoStudioModal } from './components/TripoStudioModal';
 import { ActivityGuideBar, OnboardingModal } from './components/ActivityGuideBar';
+import { TeacherPortal } from './components/TeacherPortal';
+import { StudentHandoutView } from './components/StudentHandoutView';
+import { DEFAULT_CLASS_CODE, updateClassroomSummary } from './store/authStore';
 
 const SESSION_STUDENT_KEY = '423city_current_student_num';
+const SESSION_CLASS_KEY = '423city_current_class_code';
+
+function resolveInitialClassCode(): string {
+  if (typeof window !== 'undefined') {
+    const urlCode = new URLSearchParams(window.location.search).get('class');
+    if (urlCode && urlCode.trim()) return urlCode.trim().toUpperCase();
+  }
+  return sessionStorage.getItem(SESSION_CLASS_KEY) || DEFAULT_CLASS_CODE;
+}
 
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadState());
-  const [viewMode, setViewMode] = useState<'login' | 'student' | 'teacher'>(() => {
+  const [activeClassCode, setActiveClassCode] = useState<string>(() => resolveInitialClassCode());
+  const [state, setState] = useState<AppState>(() => loadState(resolveInitialClassCode()));
+  const [viewMode, setViewMode] = useState<'login' | 'student' | 'teacher_portal' | 'teacher' | 'handout'>(() => {
     const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
     return saved ? 'student' : 'login';
   });
+  const [handoutReturnTo, setHandoutReturnTo] = useState<'login' | 'teacher_portal' | 'teacher'>('login');
   const [currentNumber, setCurrentNumber] = useState<number | null>(() => {
     const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
     return saved ? Number(saved) : null;
@@ -66,8 +80,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    return subscribeState((next) => setState(next));
-  }, []);
+    setState(loadState(activeClassCode));
+    sessionStorage.setItem(SESSION_CLASS_KEY, activeClassCode);
+    return subscribeState((next) => setState(next), activeClassCode);
+  }, [activeClassCode]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -79,7 +95,7 @@ export default function App() {
   const commit = (updater: (prev: AppState) => AppState) => {
     setState((prev) => {
       const next = updater(prev);
-      saveState(next);
+      saveState(next, activeClassCode);
       return next;
     });
   };
@@ -496,12 +512,49 @@ export default function App() {
   };
 
   // 뷰 분기
+  if (viewMode === 'handout') {
+    return (
+      <StudentHandoutView
+        state={state}
+        onBack={() => setViewMode(handoutReturnTo)}
+      />
+    );
+  }
+
+  if (viewMode === 'teacher_portal') {
+    return (
+      <TeacherPortal
+        onOpenDashboard={(code) => {
+          setActiveClassCode(code);
+          setViewMode('teacher');
+        }}
+        onOpenHandout={(code) => {
+          setActiveClassCode(code);
+          setHandoutReturnTo('teacher_portal');
+          setViewMode('handout');
+        }}
+        onEnterStudentClass={(code) => {
+          setActiveClassCode(code);
+          setViewMode('login');
+        }}
+        onBackToLogin={() => setViewMode('login')}
+      />
+    );
+  }
+
   if (viewMode === 'teacher') {
     return (
       <>
         <TeacherDashboard
           state={state}
-          onUpdateConfig={(patch) => commit((prev) => ({ ...prev, config: { ...prev.config, ...patch } }))}
+          onUpdateConfig={(patch) => {
+            commit((prev) => ({ ...prev, config: { ...prev.config, ...patch } }));
+            updateClassroomSummary(activeClassCode, {
+              className: patch.className,
+              maxStudents: patch.maxStudents,
+              authMode: patch.authMode,
+            });
+          }}
           onReviewSubmission={handleReviewSubmission}
           onApproveAllPending={handleApproveAllPending}
           onTriggerEvent={handleTriggerEvent}
@@ -517,10 +570,14 @@ export default function App() {
             showToast(`🔓 ${num}번 학생의 기기 잠금 및 그림 PIN이 초기화되었습니다.`);
           }}
           onResetAll={() => {
-            setState(resetAllData());
-            showToast('🔄 데모 데이터가 초기화되었습니다.');
+            setState(resetAllData(activeClassCode));
+            showToast('🔄 현재 교실 데이터가 초기화되었습니다.');
           }}
-          onExit={() => setViewMode('login')}
+          onOpenHandout={() => {
+            setHandoutReturnTo('teacher');
+            setViewMode('handout');
+          }}
+          onExit={() => setViewMode('teacher_portal')}
         />
         {toast && (
           <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 text-white text-sm font-extrabold shadow-2xl">
@@ -535,8 +592,16 @@ export default function App() {
     return (
       <LoginScreen
         state={state}
+        onSelectClassCode={(code) => {
+          setActiveClassCode(code);
+          showToast(`🏫 '${code}' 교실로 이동했어요!`);
+        }}
         onLoginStudent={handleLoginStudent}
-        onEnterTeacher={() => setViewMode('teacher')}
+        onEnterTeacherPortal={() => setViewMode('teacher_portal')}
+        onOpenStudentHandout={() => {
+          setHandoutReturnTo('login');
+          setViewMode('handout');
+        }}
       />
     );
   }
