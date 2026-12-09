@@ -40,6 +40,7 @@ import { MissionModal } from './components/MissionModal';
 import { ElectionHub } from './components/ElectionHub';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { TripoStudioModal } from './components/TripoStudioModal';
+import { ActivityGuideBar, OnboardingModal } from './components/ActivityGuideBar';
 
 const SESSION_STUDENT_KEY = '423city_current_student_num';
 
@@ -60,6 +61,7 @@ export default function App() {
   const [tripoModal, setTripoModal] = useState<{ open: boolean; slotId?: string; sketch?: string }>({
     open: false,
   });
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [chapterFilter, setChapterFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -124,6 +126,7 @@ export default function App() {
     setCurrentNumber(num);
     setViewMode('student');
     setMainTab('island');
+    if (setup) setShowOnboarding(true);
     showToast(`🎉 ${num}번 시민, 423 City에 어서 오세요!`);
   };
 
@@ -547,6 +550,15 @@ export default function App() {
   const visibleMissions =
     chapterFilter === 0 ? MISSIONS : MISSIONS.filter((m) => m.chapter === chapterFilter);
 
+  const nextRecommendedMission =
+    MISSIONS.find(
+      (m) =>
+        m.order <= state.config.unlockedMissionOrder &&
+        !state.submissions.some(
+          (s) => s.studentNumber === student.number && s.missionId === m.id && s.status === 'approved',
+        ),
+    ) ?? null;
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-sky-50 via-emerald-50/40 to-slate-100 pb-24">
       {/* 교사 집중 일시정지 오버레이 */}
@@ -612,6 +624,16 @@ export default function App() {
 
       {/* 메인 컨테이너 */}
       <main className="max-w-6xl mx-auto px-3 md:px-5 pt-4 space-y-4">
+        {/* 상단: 다음 추천 미션 & 현재 공간 구체적 활동 안내 */}
+        <ActivityGuideBar
+          currentTab={mainTab}
+          nextMission={nextRecommendedMission}
+          completedCount={metrics.completedMissionCount}
+          totalCount={MISSIONS.length}
+          onStartNextMission={(m) => setActiveMission(m)}
+          onOpenOnboarding={() => setShowOnboarding(true)}
+        />
+
         {/* 실시간 이벤트 카드 배너 (교사 발동 시) */}
         {activeEvDef && (
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-100 via-yellow-50 to-emerald-100 border-2 border-amber-300 shadow-sm flex flex-wrap items-center justify-between gap-2">
@@ -904,10 +926,28 @@ export default function App() {
             setMainTab('plaza');
             setPlazaSubTarget('observatory');
           }}
+          onOpenIsland={() => setMainTab('island')}
           onConvertSketchTo3D={(imageDataUrl) => {
             setActiveMission(null);
             setMainTab('island');
             setTripoModal({ open: true, slotId: 'custom_eco_landmark', sketch: imageDataUrl });
+          }}
+        />
+      )}
+
+      {/* 첫 접속 및 상시 열람 가능한 3단계 활동 안내 모달 */}
+      {showOnboarding && (
+        <OnboardingModal
+          studentNumber={student.number}
+          cityName={student.cityName}
+          onClose={() => setShowOnboarding(false)}
+          onStartFirstMission={() => {
+            setShowOnboarding(false);
+            if (nextRecommendedMission) {
+              setActiveMission(nextRecommendedMission);
+            } else {
+              setMainTab('missions');
+            }
           }}
         />
       )}

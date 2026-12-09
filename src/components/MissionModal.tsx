@@ -1,5 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, CheckCircle2, Sparkles, BookOpen, Eraser, Upload, Users, Send } from 'lucide-react';
+import {
+  X,
+  CheckCircle2,
+  BookOpen,
+  Eraser,
+  Upload,
+  Users,
+  Send,
+  Target,
+  ListChecks,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  ArrowRight,
+} from 'lucide-react';
 import { CityMetrics, JobCard, MissionDef, StudentState, Submission } from '../types';
 import { TILE_CATALOG } from '../data/curriculumData';
 
@@ -20,6 +34,7 @@ interface MissionModalProps {
   }) => void;
   onOpenElection: () => void;
   onOpenObservatory: () => void;
+  onOpenIsland?: () => void;
   onConvertSketchTo3D?: (imageDataUrl: string) => void;
 }
 
@@ -33,8 +48,10 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   onSubmitMission,
   onOpenElection,
   onOpenObservatory,
+  onOpenIsland,
   onConvertSketchTo3D,
 }) => {
+  const [studyOpen, setStudyOpen] = useState(true);
   // 퀴즈 상태
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [quizFeedback, setQuizFeedback] = useState<string>('');
@@ -339,10 +356,15 @@ export const MissionModal: React.FC<MissionModalProps> = ({
         </div>
 
         {/* 본문 */}
-        <div className="p-5 overflow-y-auto custom-scrollbar space-y-5 flex-1">
-          <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-sm text-slate-700 leading-relaxed">
-            {mission.description}
-            <div className="mt-2 flex flex-wrap gap-2 text-xs font-bold">
+        <div className="p-5 overflow-y-auto custom-scrollbar space-y-4 flex-1">
+          {/* 1. 배움 목표 + 보상 요약 */}
+          <div className="p-4 rounded-2xl bg-sky-50 border border-sky-200 space-y-2">
+            <div className="flex items-start gap-2 text-xs md:text-sm font-extrabold text-sky-900">
+              <Target className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              <span>배움 목표: {mission.learningGoal}</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">{mission.description}</p>
+            <div className="flex flex-wrap gap-2 text-[11px] font-bold pt-1">
               <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800">🧱 +{mission.coinReward} 코인</span>
               <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800">🍃 +{mission.ecoReward} 에코 리프</span>
               <span className="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800">
@@ -354,6 +376,50 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                       ? '👩‍🏫 선생님 1초 승인'
                       : '🗳️ 학급 동료 투표 인증'}
               </span>
+            </div>
+          </div>
+
+          {/* 2. 교과서 핵심 돋보기 (실제 수치·사례 요약) */}
+          <div className="rounded-2xl border-2 border-emerald-200 bg-emerald-50/60 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setStudyOpen((v) => !v)}
+              className="w-full px-4 py-2.5 flex items-center justify-between text-xs md:text-sm font-extrabold text-emerald-900 hover:bg-emerald-100/50 transition"
+            >
+              <span>{mission.studyBox.title}</span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700">
+                {studyOpen ? '접기' : '펼치기'}
+                {studyOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </span>
+            </button>
+            {studyOpen && (
+              <ul className="px-4 pb-3.5 pt-1 space-y-1.5 text-xs text-slate-700 leading-relaxed border-t border-emerald-200/70">
+                {mission.studyBox.points.map((pt, i) => (
+                  <li key={i} className="font-medium">
+                    • {pt}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {/* 3. 단계별 활동 순서 & 인증 통과 기준 */}
+          <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+            <div className="text-xs font-black text-indigo-900 flex items-center gap-1.5">
+              <ListChecks className="w-4 h-4 text-indigo-600" />
+              이렇게 활동해요! (순서대로 따라 하기)
+            </div>
+            <ol className="space-y-1 text-xs text-slate-700 font-medium">
+              {mission.steps.map((st, i) => (
+                <li key={i}>{st}</li>
+              ))}
+            </ol>
+            <div className="pt-2 border-t border-indigo-200/70 space-y-1 text-[11px]">
+              <div className="flex items-start gap-1.5 text-emerald-800 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>인증 통과 기준: {mission.passCriteria}</span>
+              </div>
+              <div className="text-indigo-700 font-semibold">🏝️ 인증 후 추천 활동: {mission.afterAction}</div>
             </div>
           </div>
 
@@ -399,22 +465,50 @@ export const MissionModal: React.FC<MissionModalProps> = ({
 
           {/* M07 / M09 메타 공간 실시간 조건 확인 배너 */}
           {mission.activityKind === 'island_check' && (
-            <div className={`p-4 rounded-2xl border-2 ${islandReady ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-              <h4 className="font-extrabold text-sm text-slate-800 mb-1">🏝️ 나의 섬 건설 조건 자동 감지</h4>
-              <p className="text-xs text-slate-700">
-                • 시설 5개 이상 배치: <strong>{student.tiles.length} / 5개</strong> {student.tiles.length >= 5 ? '✅' : '⬜'}<br />
-                • 친환경 시설 1개 이상 포함: <strong>{ecoTileCount} / 1개</strong> {ecoTileCount >= 1 ? '✅' : '⬜'}
-              </p>
+            <div className={`p-4 rounded-2xl border-2 flex flex-wrap items-center justify-between gap-3 ${islandReady ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+              <div>
+                <h4 className="font-extrabold text-sm text-slate-800 mb-1">🏝️ 나의 섬 건설 조건 자동 감지</h4>
+                <p className="text-xs text-slate-700">
+                  • 시설 5개 이상 배치: <strong>{student.tiles.length} / 5개</strong> {student.tiles.length >= 5 ? '✅' : '⬜'}<br />
+                  • 친환경 시설 1개 이상 포함: <strong>{ecoTileCount} / 1개</strong> {ecoTileCount >= 1 ? '✅' : '⬜'}
+                </p>
+              </div>
+              {!islandReady && onOpenIsland && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenIsland();
+                  }}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow"
+                >
+                  내 섬 가서 건설하기 <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 
           {mission.activityKind === 'building_check' && (
-            <div className={`p-4 rounded-2xl border-2 ${buildingReady ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-              <h4 className="font-extrabold text-sm text-slate-800 mb-1">🏢 25층 건물 짓기 & 편의시설 자동 감지</h4>
-              <p className="text-xs text-slate-700">
-                • 주거 구역 아파트 누적 6층 이상: <strong>{metrics.totalHousingFloors} / 6층</strong> (최고 {metrics.maxTowerHeight}층) {metrics.totalHousingFloors >= 6 ? '✅' : '⬜'}<br />
-                • 편의시설(병원·도서관·마트·영화관) 1개 이상: <strong>{metrics.facilityCount} / 1개</strong> {metrics.facilityCount >= 1 ? '✅' : '⬜'}
-              </p>
+            <div className={`p-4 rounded-2xl border-2 flex flex-wrap items-center justify-between gap-3 ${buildingReady ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+              <div>
+                <h4 className="font-extrabold text-sm text-slate-800 mb-1">🏢 25층 건물 짓기 & 편의시설 자동 감지</h4>
+                <p className="text-xs text-slate-700">
+                  • 주거 구역 아파트 누적 6층 이상: <strong>{metrics.totalHousingFloors} / 6층</strong> (최고 {metrics.maxTowerHeight}층) {metrics.totalHousingFloors >= 6 ? '✅' : '⬜'}<br />
+                  • 편의시설(병원·도서관·마트·영화관) 1개 이상: <strong>{metrics.facilityCount} / 1개</strong> {metrics.facilityCount >= 1 ? '✅' : '⬜'}
+                </p>
+              </div>
+              {!buildingReady && onOpenIsland && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenIsland();
+                  }}
+                  className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow"
+                >
+                  내 도시 가서 아파트 쌓기 <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           )}
 

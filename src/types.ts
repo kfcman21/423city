@@ -67,6 +67,11 @@ export interface MissionDef {
     | 'observatory_and_bot'
     | 'election_poster';
   description: string;
+  learningGoal: string;
+  studyBox: { title: string; points: string[] };
+  steps: string[];
+  passCriteria: string;
+  afterAction: string;
   questions?: MissionQuizQuestion[];
   classifyConfig?: {
     groupALabel: string;
