@@ -20,6 +20,7 @@ interface MissionModalProps {
   }) => void;
   onOpenElection: () => void;
   onOpenObservatory: () => void;
+  onConvertSketchTo3D?: (imageDataUrl: string) => void;
 }
 
 export const MissionModal: React.FC<MissionModalProps> = ({
@@ -32,6 +33,7 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   onSubmitMission,
   onOpenElection,
   onOpenObservatory,
+  onConvertSketchTo3D,
 }) => {
   // 퀴즈 상태
   const [answers, setAnswers] = useState<Record<number, number>>({});
@@ -646,6 +648,21 @@ export const MissionModal: React.FC<MissionModalProps> = ({
                   onPointerLeave={() => setIsDrawing(false)}
                   className="w-full h-48 bg-white rounded-xl border-2 border-dashed border-emerald-300 touch-none cursor-crosshair"
                 />
+              )}
+
+              {onConvertSketchTo3D && (
+                <div className="pt-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const imgUrl = uploadedPhoto || canvasRef.current?.toDataURL('image/png');
+                      if (imgUrl) onConvertSketchTo3D(imgUrl);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-extrabold shadow"
+                  >
+                    🧊 이 그림을 Tripo 3D 랜드마크로 만들기!
+                  </button>
+                </div>
               )}
             </div>
           )}

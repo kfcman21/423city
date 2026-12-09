@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Hammer, Trash2, Sparkles, AlertTriangle, Info, Building2 } from 'lucide-react';
+import { Hammer, Trash2, Sparkles, AlertTriangle, Info, Building2, Box, Grid } from 'lucide-react';
 import { ISLAND_GRID, TERRAIN_LABELS, TILE_CATALOG } from '../data/curriculumData';
 import { CityMetrics, StudentState, TileCategory, TileDef } from '../types';
 import { canBuildHousingAt } from '../store/gameStore';
+import { Island3DCanvas } from './Island3DCanvas';
 
 interface IslandCanvasProps {
   student: StudentState;
@@ -11,6 +12,7 @@ interface IslandCanvasProps {
   onPlaceOrUpgrade: (x: number, y: number, tileDef: TileDef) => void;
   onRemoveTile: (x: number, y: number) => void;
   onNotify: (msg: string) => void;
+  onOpenTripoStudio?: (slotId?: string) => void;
 }
 
 const CATEGORY_TABS: { id: 'all' | TileCategory; label: string }[] = [
@@ -29,7 +31,9 @@ export const IslandCanvas: React.FC<IslandCanvasProps> = ({
   onPlaceOrUpgrade,
   onRemoveTile,
   onNotify,
+  onOpenTripoStudio,
 }) => {
+  const [viewKind, setViewKind] = useState<'3d' | '2d'>('3d');
   const [selectedTileId, setSelectedTileId] = useState<string | null>('apartment');
   const [demolishMode, setDemolishMode] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<'all' | TileCategory>('all');
@@ -118,7 +122,25 @@ export const IslandCanvas: React.FC<IslandCanvasProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
+          <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+            <button
+              onClick={() => setViewKind('3d')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${
+                viewKind === '3d' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" /> 3D 메타 뷰
+            </button>
+            <button
+              onClick={() => setViewKind('2d')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${
+                viewKind === '2d' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <Grid className="w-3.5 h-3.5" /> 2.5D 타일 뷰
+            </button>
+          </div>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
             <Building2 className="w-3.5 h-3.5" />
             아파트 누적 {metrics.totalHousingFloors}층 (최고 {metrics.maxTowerHeight}/25층)
@@ -129,7 +151,16 @@ export const IslandCanvas: React.FC<IslandCanvasProps> = ({
         </div>
       </div>
 
-      {/* 메타 공간 2.5D 아이소메트릭 섬 캔버스 */}
+      {viewKind === '3d' ? (
+        <Island3DCanvas
+          student={student}
+          metrics={metrics}
+          readOnly={readOnly}
+          onCellClick={handleCellClick}
+          onOpenTripoStudio={() => onOpenTripoStudio?.(selectedTileId ?? 'custom_eco_landmark')}
+        />
+      ) : (
+      /* 메타 공간 2.5D 아이소메트릭 섬 캔버스 */
       <div
         className={`relative rounded-3xl p-3 md:p-5 border-4 overflow-hidden shadow-xl transition-all duration-700 ${
           metrics.harmonyStatus === 'warning'
@@ -260,6 +291,7 @@ export const IslandCanvas: React.FC<IslandCanvasProps> = ({
           <span className="px-2 py-0.5 rounded bg-white/75">🌉 동쪽 바다 → 행복시 본토</span>
         </div>
       </div>
+      )}
 
       {/* 건설 팔레트 (읽기 전용 아닐 때만) */}
       {!readOnly && (

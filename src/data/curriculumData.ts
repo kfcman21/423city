@@ -239,6 +239,19 @@ export const TILE_CATALOG: TileDef[] = [
     textbookRef: 'p.113',
     description: '모든 집이 태양열로 에너지를 얻도록 돕는 친환경 발전 시설이에요.',
   },
+  {
+    id: 'custom_eco_landmark',
+    name: '나의 M06 친환경 3D 랜드마크',
+    emoji: '✨',
+    category: 'eco',
+    coinCost: 60,
+    ecoCost: 15,
+    devDelta: 10,
+    ecoDelta: 18,
+    allowedTerrains: ['plain', 'facility_lot', 'beach'],
+    textbookRef: 'p.113 + Tripo 3D',
+    description: 'M06에서 그린 친환경 개발 계획서를 Tripo 3D 모델로 변환해 내 섬에 직접 세우는 특별 랜드마크예요!',
+  },
   // 4. 도시 대중교통 (p.126~127, 130~132)
   {
     id: 'monorail',

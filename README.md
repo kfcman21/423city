@@ -20,6 +20,12 @@
    - **나의 섬 → 나의 도시** (2.5D 타일맵) ↔ **우리 반 행복시 광장** (아바타 이동, 전국 기차역, 이웃 방문·응원, 전망대, 시청 선거 광장, NPC 우리봇)
    - **교사 관제실** (체험 PIN: `4230`): 학급 QR 발급, 번호×미션 진도 히트맵, 1초 승인·반짝스탬프·일괄승인, 차시 잠금, 이벤트 카드 발동, 수업 집중 일시정지, 전자칠판 투사 뷰, CSV 리포트
 
+## 🧊 Tripo3D 3D 메타 공간 연동 (`tripo3d.ai`)
+
+- **Three.js 3D 메타 뷰**: 360° 회전·줌·클릭 건설, 25층 수직 아파트, 3D 아바타, 회전 풍력 발전기, 생태 조화 시 3D 검은머리물떼새 비행 및 스모그 안개 연출 지원
+- **방법 1 (API 키 불필요 · 무료)**: [Tripo3D Studio](https://studio.tripo3d.ai)에서 `.glb`를 다운받아 사이트 내 **[🧊 Tripo 3D 모델 관리]**에서 업로드(IndexedDB 영구 저장)하거나 `public/models/<slotId>.glb`에 추가
+- **방법 2 (Tripo OpenAPI 실시간 생성)**: Vercel 프로젝트 `Settings → Environment Variables`에 `TRIPO_API_KEY`를 등록하면 텍스트 프롬프트 및 **M06 친환경 개발 계획서 그림/사진 → 3D 랜드마크** 실시간 생성(`/api/tripo`, `/api/tripo-proxy`)이 활성화됩니다.
+
 ## 🚀 로컬 실행 및 배포
 
 ```bash

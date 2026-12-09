@@ -39,6 +39,7 @@ import { ClassPlaza } from './components/ClassPlaza';
 import { MissionModal } from './components/MissionModal';
 import { ElectionHub } from './components/ElectionHub';
 import { TeacherDashboard } from './components/TeacherDashboard';
+import { TripoStudioModal } from './components/TripoStudioModal';
 
 const SESSION_STUDENT_KEY = '423city_current_student_num';
 
@@ -56,6 +57,9 @@ export default function App() {
   const [mainTab, setMainTab] = useState<'island' | 'plaza' | 'missions' | 'election' | 'profile'>('island');
   const [plazaSubTarget, setPlazaSubTarget] = useState<'none' | 'station' | 'neighbors' | 'observatory' | 'wuribot'>('none');
   const [activeMission, setActiveMission] = useState<MissionDef | null>(null);
+  const [tripoModal, setTripoModal] = useState<{ open: boolean; slotId?: string; sketch?: string }>({
+    open: false,
+  });
   const [chapterFilter, setChapterFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -634,6 +638,7 @@ export default function App() {
             onPlaceOrUpgrade={handlePlaceOrUpgrade}
             onRemoveTile={handleRemoveTile}
             onNotify={showToast}
+            onOpenTripoStudio={(slotId) => setTripoModal({ open: true, slotId })}
           />
         )}
 
@@ -899,6 +904,21 @@ export default function App() {
             setMainTab('plaza');
             setPlazaSubTarget('observatory');
           }}
+          onConvertSketchTo3D={(imageDataUrl) => {
+            setActiveMission(null);
+            setMainTab('island');
+            setTripoModal({ open: true, slotId: 'custom_eco_landmark', sketch: imageDataUrl });
+          }}
+        />
+      )}
+
+      {/* Tripo 3D 스튜디오 모달 */}
+      {tripoModal.open && (
+        <TripoStudioModal
+          initialSlotId={tripoModal.slotId}
+          initialSketchImage={tripoModal.sketch}
+          onClose={() => setTripoModal({ open: false })}
+          onApplied={(_slotId, msg) => showToast(msg)}
         />
       )}
 

@@ -1,0 +1,465 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RotateCcw, Box } from 'lucide-react';
+import { ISLAND_GRID } from '../data/curriculumData';
+import { CityMetrics, StudentState, TerrainType } from '../types';
+import { getTripoModel } from '../store/tripoStore';
+import {
+  buildProceduralAvatar,
+  buildProceduralObservatory,
+  buildProceduralTile,
+} from '../three/proceduralModels';
+
+interface Island3DCanvasProps {
+  student: StudentState;
+  metrics: CityMetrics;
+  readOnly?: boolean;
+  onCellClick: (x: number, y: number) => void;
+  onOpenTripoStudio: () => void;
+}
+
+const TERRAIN_COLOR_3D: Record<TerrainType, { color: number; h: number }> = {
+  sea: { color: 0x38bdf8, h: 0.14 },
+  beach: { color: 0xfde68a, h: 0.24 },
+  plain: { color: 0x4ade80, h: 0.28 },
+  mountain: { color: 0x10b981, h: 0.45 },
+  river: { color: 0x0ea5e9, h: 0.18 },
+  housing_lot: { color: 0xbef264, h: 0.3 },
+  facility_lot: { color: 0x93c5fd, h: 0.3 },
+  mainland: { color: 0x2dd4bf, h: 0.32 },
+};
+
+const COLS = 10;
+const ROWS = 8;
+
+function gridToWorld(gx: number, gy: number): [number, number] {
+  return [gx - COLS / 2 + 0.5, gy - ROWS / 2 + 0.5];
+}
+
+function normalizeModel(root: THREE.Object3D, targetSize: number, targetHeightScale = 1): THREE.Group {
+  const wrapper = new THREE.Group();
+  const clone = root.clone(true);
+  clone.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+  const box = new THREE.Box3().setFromObject(clone);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const scale = targetSize / maxDim;
+  clone.scale.set(scale, scale * targetHeightScale, scale);
+  clone.position.set(
+    -center.x * scale,
+    -box.min.y * scale * targetHeightScale,
+    -center.z * scale,
+  );
+  wrapper.add(clone);
+  return wrapper;
+}
+
+export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
+  student,
+  metrics,
+  readOnly = false,
+  onCellClick,
+  onOpenTripoStudio,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const onCellClickRef = useRef(onCellClick);
+  onCellClickRef.current = onCellClick;
+
+  const [tripoVersion, setTripoVersion] = useState(0);
+  const [loadedTripoSlots, setLoadedTripoSlots] = useState<string[]>([]);
+
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const gltfCacheRef = useRef<Map<string, THREE.Object3D | null>>(new Map());
+  const buildingsGroupRef = useRef<THREE.Group | null>(null);
+  const avatarGroupRef = useRef<THREE.Group | null>(null);
+  const observatoryGroupRef = useRef<THREE.Group | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const birdRef = useRef<THREE.Group | null>(null);
+
+  useEffect(() => {
+    const onTripoUpdated = (e: Event) => {
+      const slotId = (e as CustomEvent<{ slotId: string }>).detail?.slotId;
+      if (slotId) gltfCacheRef.current.delete(slotId);
+      setTripoVersion((v) => v + 1);
+    };
+    window.addEventListener('423city_tripo_updated', onTripoUpdated);
+    return () => window.removeEventListener('423city_tripo_updated', onTripoUpdated);
+  }, []);
+
+  async function resolveTripoGLTF(slotId: string): Promise<THREE.Object3D | null> {
+    if (gltfCacheRef.current.has(slotId)) {
+      return gltfCacheRef.current.get(slotId) ?? null;
+    }
+    const loader = new GLTFLoader();
+
+    // 1) IndexedDB에 사용자가 업로드하거나 Tripo API로 생성한 모델 확인
+    const stored = await getTripoModel(slotId);
+    if (stored?.blob) {
+      const objUrl = URL.createObjectURL(stored.blob);
+      try {
+        const gltf = await loader.loadAsync(objUrl);
+        URL.revokeObjectURL(objUrl);
+        gltfCacheRef.current.set(slotId, gltf.scene);
+        return gltf.scene;
+      } catch {
+        URL.revokeObjectURL(objUrl);
+      }
+    }
+
+    // 2) public/models/<slotId>.glb 정적 Tripo 에셋 확인
+    try {
+      const head = await fetch(`/models/${slotId}.glb`, { method: 'HEAD' });
+      const ct = head.headers.get('content-type') || '';
+      if (head.ok && !ct.includes('text/html')) {
+        const gltf = await loader.loadAsync(`/models/${slotId}.glb`);
+        gltfCacheRef.current.set(slotId, gltf.scene);
+        return gltf.scene;
+      }
+    } catch {
+      // fallback to procedural 3D
+    }
+
+    gltfCacheRef.current.set(slotId, null);
+    return null;
+  }
+
+  // Three.js 씬 초기화
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xbae6fd);
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(42, el.clientWidth / el.clientHeight, 0.1, 120);
+    camera.position.set(0, 9.5, 10.5);
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    el.innerHTML = '';
+    el.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxPolarAngle = Math.PI / 2.2;
+    controls.minDistance = 5;
+    controls.maxDistance = 20;
+    controlsRef.current = controls;
+
+    // 조명
+    scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+    const sun = new THREE.DirectionalLight(0xfffbeb, 1.35);
+    sun.position.set(8, 15, 7);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 35;
+    sun.shadow.camera.left = -9;
+    sun.shadow.camera.right = 9;
+    sun.shadow.camera.top = 9;
+    sun.shadow.camera.bottom = -9;
+    scene.add(sun);
+
+    // 넓은 바다 바닥판
+    const oceanMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(60, 60),
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.1 }),
+    );
+    oceanMesh.rotation.x = -Math.PI / 2;
+    oceanMesh.position.y = 0.02;
+    oceanMesh.receiveShadow = true;
+    scene.add(oceanMesh);
+
+    // 10x8 지형 블록 생성 + 클릭 감지 대상 등록
+    const pickables: THREE.Object3D[] = [];
+    const terrainGroup = new THREE.Group();
+    ISLAND_GRID.forEach((row, gy) => {
+      row.forEach((terrain, gx) => {
+        const [wx, wz] = gridToWorld(gx, gy);
+        const cfg = TERRAIN_COLOR_3D[terrain];
+        const tile = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, cfg.h, 0.95),
+          new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.78 }),
+        );
+        tile.position.set(wx, cfg.h / 2, wz);
+        tile.receiveShadow = true;
+        tile.castShadow = terrain !== 'sea';
+        tile.userData = { gx, gy, terrain };
+        terrainGroup.add(tile);
+        pickables.push(tile);
+
+        // 산지 3봉우리 입체 장식
+        if (terrain === 'mountain') {
+          const peak = new THREE.Mesh(
+            new THREE.ConeGeometry(0.38, 0.55, 6),
+            new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.85 }),
+          );
+          peak.position.set(wx, cfg.h + 0.25, wz);
+          peak.castShadow = true;
+          peak.userData = { gx, gy, terrain };
+          terrainGroup.add(peak);
+          pickables.push(peak);
+        }
+      });
+    });
+    scene.add(terrainGroup);
+
+    const buildingsGroup = new THREE.Group();
+    scene.add(buildingsGroup);
+    buildingsGroupRef.current = buildingsGroup;
+
+    const avatarGroup = new THREE.Group();
+    scene.add(avatarGroup);
+    avatarGroupRef.current = avatarGroup;
+
+    const observatoryGroup = new THREE.Group();
+    observatoryGroup.position.set(4.5, 0.32, -2.5);
+    scene.add(observatoryGroup);
+    observatoryGroupRef.current = observatoryGroup;
+
+    // 3D 검은머리물떼새 (생태 조화 시 표시)
+    const bird = new THREE.Group();
+    const bBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.14, 0.34),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a }),
+    );
+    const bBeak = new THREE.Mesh(
+      new THREE.ConeGeometry(0.05, 0.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0xf97316 }),
+    );
+    bBeak.rotation.x = Math.PI / 2;
+    bBeak.position.set(0, 0, 0.24);
+    const wingL = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.04, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0xffffff }),
+    );
+    wingL.position.set(-0.28, 0.04, 0);
+    const wingR = wingL.clone();
+    wingR.position.set(0.28, 0.04, 0);
+    bird.add(bBody, bBeak, wingL, wingR);
+    bird.position.set(0, 3.2, 0);
+    scene.add(bird);
+    birdRef.current = bird;
+
+    // Raycaster 클릭 (드래그 회전과 구분)
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+
+    const onPointerDown = (e: PointerEvent) => {
+      downPos = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (readOnly) return;
+      const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+      if (dist > 6) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(pickables, false);
+      if (hits.length > 0) {
+        const { gx, gy } = hits[0].object.userData as { gx: number; gy: number };
+        onCellClickRef.current(gx, gy);
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    const onResize = () => {
+      if (!el) return;
+      camera.aspect = el.clientWidth / el.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(el.clientWidth, el.clientHeight);
+    };
+    window.addEventListener('resize', onResize);
+
+    // 애니메이션 루프
+    let rafId = 0;
+    const clock = new THREE.Clock();
+    const animate = () => {
+      rafId = requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      buildingsGroup.traverse((obj) => {
+        if (obj.userData.spinZ) obj.rotation.z = t * 2.4;
+        if (obj.userData.spinY) obj.rotation.y = t * 1.4;
+        if (obj.userData.bob) obj.position.y += Math.sin(t * 3) * 0.0008;
+      });
+
+      // 내 3D 아바타 산책 애니메이션
+      if (avatarGroup) {
+        const ax = Math.cos(t * 0.55) * 1.6 - 0.8;
+        const az = Math.sin(t * 0.55) * 1.2 + 0.4;
+        avatarGroup.position.set(ax, 0.3 + Math.abs(Math.sin(t * 5)) * 0.09, az);
+        avatarGroup.rotation.y = -t * 0.55;
+      }
+
+      // 검은머리물떼새 선회 비행
+      if (bird && bird.visible) {
+        bird.position.set(Math.cos(t * 0.8) * 3.4, 3.0 + Math.sin(t * 2) * 0.25, Math.sin(t * 0.8) * 2.4);
+        bird.rotation.y = -t * 0.8;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      controls.dispose();
+      renderer.dispose();
+    };
+  }, [readOnly]);
+
+  // 환경 상태(조화/스모그)에 따른 3D 하늘·안개·철새 업데이트
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (metrics.harmonyStatus === 'warning') {
+      scene.background = new THREE.Color(0x94a3b8);
+      scene.fog = new THREE.FogExp2(0x94a3b8, 0.065);
+    } else if (metrics.harmonyStatus === 'harmony') {
+      scene.background = new THREE.Color(0x7dd3fc);
+      scene.fog = null;
+    } else {
+      scene.background = new THREE.Color(0xbae6fd);
+      scene.fog = null;
+    }
+    if (birdRef.current) {
+      birdRef.current.visible = metrics.harmonyStatus === 'harmony';
+    }
+  }, [metrics.harmonyStatus]);
+
+  // 배치된 타일 + 3D 아바타 + 전망대 동기화 (Tripo .glb 우선 적용!)
+  useEffect(() => {
+    let cancelled = false;
+    const bGroup = buildingsGroupRef.current;
+    const aGroup = avatarGroupRef.current;
+    const oGroup = observatoryGroupRef.current;
+    if (!bGroup || !aGroup || !oGroup) return;
+
+    (async () => {
+      bGroup.clear();
+      aGroup.clear();
+      oGroup.clear();
+
+      const usedTripo: Set<string> = new Set();
+
+      // 1) 배치된 모든 건물/시설 렌더링
+      for (const placed of student.tiles) {
+        const terrain = ISLAND_GRID[placed.y]?.[placed.x] ?? 'plain';
+        const baseY = TERRAIN_COLOR_3D[terrain].h;
+        const [wx, wz] = gridToWorld(placed.x, placed.y);
+
+        const tripoScene = await resolveTripoGLTF(placed.tileId);
+        if (cancelled) return;
+
+        let meshObj: THREE.Group;
+        if (tripoScene) {
+          usedTripo.add(placed.tileId);
+          const heightMul = placed.tileId === 'apartment' ? 1 + (placed.floors - 1) * 0.16 : 1;
+          meshObj = normalizeModel(tripoScene, 0.86, heightMul);
+        } else {
+          meshObj = buildProceduralTile(placed.tileId, placed.floors);
+        }
+        meshObj.position.set(wx, baseY, wz);
+        bGroup.add(meshObj);
+      }
+
+      // 2) 내 3D 아바타 (Tripo player_avatar.glb 우선)
+      const avatarGLTF = await resolveTripoGLTF('player_avatar');
+      if (cancelled) return;
+      if (avatarGLTF) {
+        usedTripo.add('player_avatar');
+        aGroup.add(normalizeModel(avatarGLTF, 0.85));
+      } else {
+        aGroup.add(buildProceduralAvatar(student.avatarColor));
+      }
+
+      // 3) 동쪽 본토 행복시 전망대 (Tripo observatory_tower.glb 우선)
+      const obsGLTF = await resolveTripoGLTF('observatory_tower');
+      if (cancelled) return;
+      if (obsGLTF) {
+        usedTripo.add('observatory_tower');
+        oGroup.add(normalizeModel(obsGLTF, 2.6));
+      } else {
+        oGroup.add(buildProceduralObservatory());
+      }
+
+      setLoadedTripoSlots(Array.from(usedTripo));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [student.tiles, student.avatarColor, tripoVersion]);
+
+  const resetCamera = () => {
+    cameraRef.current?.position.set(0, 9.5, 10.5);
+    controlsRef.current?.target.set(0, 0, 0);
+    controlsRef.current?.update();
+  };
+
+  return (
+    <div className="relative rounded-3xl overflow-hidden border-4 border-white shadow-xl bg-sky-200">
+      {/* 상단 3D 오버레이 바 */}
+      <div className="absolute top-3 inset-x-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div className="flex items-center gap-2 pointer-events-auto">
+          <span className="px-3 py-1 rounded-full bg-slate-900/80 text-white text-xs font-extrabold backdrop-blur">
+            🧊 3D 메타 뷰 · 드래그 회전 · 휠 확대 · 땅 클릭 건설
+          </span>
+          {loadedTripoSlots.length > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/90 text-white text-[11px] font-black shadow">
+              ✨ Tripo 3D {loadedTripoSlots.length}종 적용 중
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 pointer-events-auto">
+          {!readOnly && (
+            <button
+              onClick={onOpenTripoStudio}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-extrabold shadow-lg transition"
+            >
+              <Box className="w-3.5 h-3.5" /> Tripo 3D 모델 관리
+            </button>
+          )}
+          <button
+            onClick={resetCamera}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 text-xs font-extrabold shadow"
+            title="카메라 시점 초기화"
+          >
+            <RotateCcw className="w-3.5 h-3.5" /> 시점 리셋
+          </button>
+        </div>
+      </div>
+
+      {/* Three.js 캔버스 */}
+      <div ref={containerRef} className="w-full h-[390px] md:h-[460px] touch-none" />
+    </div>
+  );
+};
