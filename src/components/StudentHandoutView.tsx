@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Printer, Copy, Check, QrCode, ShieldCheck, BookOpen } from 'lucide-react';
-import { MISSIONS } from '../data/curriculumData';
+import { MISSIONS, TEXTBOOK_SOURCE } from '../data/curriculumData';
 import { AppState } from '../types';
 import { getClassroomUrl } from '../store/authStore';
 
@@ -15,7 +15,7 @@ export const StudentHandoutView: React.FC<StudentHandoutViewProps> = ({ state, o
   const classUrl = getClassroomUrl(config.classCode);
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(classUrl)}`;
 
-  const noticeText = `[🏙️ 4학년 사회 3단원 「423 City」 학생 활동 안내]
+  const noticeText = `[🏙️ ${TEXTBOOK_SOURCE.fullLabel} 「423 City」 학생 활동 안내]
 ▶ 우리 반: ${config.className}
 ▶ 학급 입장 코드: ${config.classCode}
 ▶ 접속 링크: ${classUrl}
@@ -77,7 +77,7 @@ export const StudentHandoutView: React.FC<StudentHandoutViewProps> = ({ state, o
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-5 border-b-2 border-emerald-200">
           <div className="space-y-1.5 text-center sm:text-left">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
-              <BookOpen className="w-3.5 h-3.5" /> 초등 4학년 사회 2학기 3단원 「다양한 환경과 삶의 모습」
+              <BookOpen className="w-3.5 h-3.5" /> {TEXTBOOK_SOURCE.fullLabel} · 「{TEXTBOOK_SOURCE.unitTitle}」
             </div>
             <h1 className="text-2xl md:text-3xl font-black text-slate-900">
               🏙️ 423 City 학생 활동 안내지

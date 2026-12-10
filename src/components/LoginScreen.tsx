@@ -10,7 +10,7 @@ import {
   FileText,
   KeyRound,
 } from 'lucide-react';
-import { AVATAR_COLORS, AVATAR_EMOJIS, PIN_ICONS } from '../data/curriculumData';
+import { AVATAR_COLORS, AVATAR_EMOJIS, PIN_ICONS, TEXTBOOK_SOURCE } from '../data/curriculumData';
 import { AppState, StudentState } from '../types';
 import { getDeviceId } from '../store/gameStore';
 import { findClassroomByCode, loadClassrooms } from '../store/authStore';
@@ -152,7 +152,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 423 City
               </h1>
               <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
-                4학년 3단원 메타월드
+                4학년 3단원 메타월드 · {TEXTBOOK_SOURCE.publisher}
               </span>
             </div>
             <p className="text-xs md:text-sm text-slate-600">
@@ -318,7 +318,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> 이미 도시를 만든 번호 (예: 1, 5, 12번 샘플 이웃 포함)
                 </span>
               </div>
-              <span>교과서 근거: 초등 사회 4-2 3단원 (p.94~139)</span>
+              <span>교과서 출처: {TEXTBOOK_SOURCE.fullLabel}</span>
             </div>
           </>
         )}

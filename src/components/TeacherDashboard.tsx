@@ -16,7 +16,7 @@ import {
   Trophy,
   FileText,
 } from 'lucide-react';
-import { MISSIONS, WORLD_EVENTS } from '../data/curriculumData';
+import { MISSIONS, TEXTBOOK_SOURCE, WORLD_EVENTS } from '../data/curriculumData';
 import { AppState, AuthMode } from '../types';
 import { calcCityMetrics, exportClassReportCSV, getClassObservatoryProgress } from '../store/gameStore';
 import { getClassroomUrl } from '../store/authStore';
@@ -97,7 +97,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                같은 브라우저에서 새 탭으로 학생 화면을 열면 이벤트·집중 잠금·미션 승인이 실시간 연동됩니다!
+                근거 교과서: <strong>{TEXTBOOK_SOURCE.fullLabel}</strong> · 새 탭으로 학생 화면을 열면 이벤트·집중 잠금·승인이 실시간 연동됩니다!
               </p>
             </div>
           </div>

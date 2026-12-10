@@ -1,5 +1,14 @@
 import { MissionDef, TerrainType, TileDef, WorldEventDef } from '../types';
 
+export const TEXTBOOK_SOURCE = {
+  publisher: '천재교과서',
+  curriculum: '2022 개정 교육과정',
+  bookTitle: '초등학교 사회 4-2',
+  unitTitle: '3. 다양한 환경과 삶의 모습',
+  pages: 'p.94~139',
+  fullLabel: '2022 개정 초등 사회 4-2 (천재교과서) · 3단원 p.94~139',
+};
+
 export const PIN_ICONS = ['🐶', '🚂', '🌈', '🌻', '🚀', '🐬', '🍎', '⭐'];
 
 export const AVATAR_EMOJIS = ['🧒', '👧', '🧑‍🌾', '👷', '🧑‍✈️', '🧑‍🔬', '🦸', '🦊', '🐼', '🐸', '🦁', '🐰'];

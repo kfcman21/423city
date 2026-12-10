@@ -14,7 +14,7 @@ import {
   Zap,
   Building2,
 } from 'lucide-react';
-import { BADGES, MISSIONS, WORLD_EVENTS } from './data/curriculumData';
+import { BADGES, MISSIONS, TEXTBOOK_SOURCE, WORLD_EVENTS } from './data/curriculumData';
 import {
   AppState,
   ElectionPoster,
@@ -753,7 +753,7 @@ export default function App() {
                   📜 4학년 3단원 미션 인증 보드 ({metrics.completedMissionCount}/{MISSIONS.length} 완료)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  미션을 인증할 때마다 건축 코인(🧱)과 에코 리프(🍃), 교과 배지를 모아 내 도시를 키워 보세요!
+                  근거 교과서: <strong>{TEXTBOOK_SOURCE.fullLabel}</strong> · 미션을 인증해 건축 코인(🧱)과 에코 리프(🍃)를 모아 보세요!
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">

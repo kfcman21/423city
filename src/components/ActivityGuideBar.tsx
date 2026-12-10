@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { MissionDef } from '../types';
+import { TEXTBOOK_SOURCE } from '../data/curriculumData';
 
 interface ActivityGuideBarProps {
   currentTab: 'island' | 'plaza' | 'missions' | 'election' | 'profile';
@@ -165,7 +166,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       <div className="w-full max-w-xl bg-white rounded-3xl shadow-2xl overflow-hidden">
         <div className="px-5 py-4 bg-gradient-to-r from-emerald-500 via-sky-500 to-indigo-500 text-white flex items-center justify-between">
           <div>
-            <span className="text-xs font-bold opacity-90">4학년 사회 3단원 「다양한 환경과 삶의 모습」</span>
+            <span className="text-xs font-bold opacity-90">{TEXTBOOK_SOURCE.fullLabel}</span>
             <h2 className="text-xl font-black mt-0.5">🤖 {studentNumber}번 시민, 423 City 활동 안내!</h2>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-xl bg-white/20 hover:bg-white/30">
