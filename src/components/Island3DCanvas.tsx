@@ -86,6 +86,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const gltfCacheRef = useRef<Map<string, THREE.Object3D | null>>(new Map());
+  const manifestSlotsRef = useRef<Set<string> | null>(null);
   const buildingsGroupRef = useRef<THREE.Group | null>(null);
   const avatarGroupRef = useRef<THREE.Group | null>(null);
   const observatoryGroupRef = useRef<THREE.Group | null>(null);
@@ -122,17 +123,24 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       }
     }
 
-    // 2) public/models/<slotId>.glb 정적 Tripo 에셋 확인
+    // 2) public/models/manifest.json에 등록된 정적 Tripo 에셋만 요청 (불필요한 404 콘솔 오류 방지)
     try {
-      const head = await fetch(`/models/${slotId}.glb`, { method: 'HEAD' });
-      const ct = head.headers.get('content-type') || '';
-      if (head.ok && !ct.includes('text/html')) {
+      if (!manifestSlotsRef.current) {
+        const mRes = await fetch('/models/manifest.json');
+        if (mRes.ok) {
+          const mJson = (await mRes.json()) as { slots?: string[] };
+          manifestSlotsRef.current = new Set(mJson.slots || []);
+        } else {
+          manifestSlotsRef.current = new Set();
+        }
+      }
+      if (manifestSlotsRef.current.has(slotId)) {
         const gltf = await loader.loadAsync(`/models/${slotId}.glb`);
         gltfCacheRef.current.set(slotId, gltf.scene);
         return gltf.scene;
       }
     } catch {
-      // fallback to procedural 3D
+      manifestSlotsRef.current = new Set();
     }
 
     gltfCacheRef.current.set(slotId, null);
@@ -460,14 +468,15 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
   return (
     <div className="relative rounded-3xl overflow-hidden border-4 border-white shadow-xl bg-sky-200">
       {/* 상단 3D 오버레이 바 */}
-      <div className="absolute top-3 inset-x-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto">
-          <span className="px-3 py-1 rounded-full bg-slate-900/80 text-white text-xs font-extrabold backdrop-blur">
-            🧊 3D 메타 뷰 · 드래그 회전 · 휠 확대 · 땅 클릭 건설
+      <div className="absolute top-2.5 inset-x-2.5 z-10 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
+        <div className="flex items-center gap-1.5 pointer-events-auto">
+          <span className="px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[11px] font-extrabold backdrop-blur">
+            <span className="sm:hidden">🧊 드래그 회전 · 터치 건설</span>
+            <span className="hidden sm:inline">🧊 3D 메타 뷰 · 드래그 회전 · 휠 확대 · 땅 클릭 건설</span>
           </span>
           {loadedTripoSlots.length > 0 && (
-            <span className="px-2.5 py-1 rounded-full bg-emerald-500/90 text-white text-[11px] font-black shadow">
-              ✨ Tripo 3D {loadedTripoSlots.length}종 적용 중
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white text-[10px] font-black shadow">
+              ✨ Tripo {loadedTripoSlots.length}종
             </span>
           )}
         </div>
@@ -475,23 +484,26 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
           {!readOnly && (
             <button
               onClick={onOpenTripoStudio}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-extrabold shadow-lg transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-[11px] font-extrabold shadow-lg transition"
             >
-              <Box className="w-3.5 h-3.5" /> Tripo 3D 모델 관리
+              <Box className="w-3.5 h-3.5" />
+              <span className="sm:hidden">Tripo 3D</span>
+              <span className="hidden sm:inline">Tripo 3D 모델 관리</span>
             </button>
           )}
           <button
             onClick={resetCamera}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 text-xs font-extrabold shadow"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 text-[11px] font-extrabold shadow"
             title="카메라 시점 초기화"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> 시점 리셋
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">시점 리셋</span>
           </button>
         </div>
       </div>
 
       {/* Three.js 캔버스 */}
-      <div ref={containerRef} className="w-full h-[390px] md:h-[460px] touch-none" />
+      <div ref={containerRef} className="w-full h-[310px] sm:h-[400px] md:h-[460px] touch-none" />
     </div>
   );
 };

@@ -703,48 +703,49 @@ export default function App() {
         </div>
       )}
 
-      {/* 상단 HUD 헤더 */}
+      {/* 상단 HUD 헤더 (모바일 컴팩트 최적화) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
-        <div className="max-w-6xl mx-auto px-3 md:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="max-w-6xl mx-auto px-3 md:px-5 py-2 flex items-center justify-between gap-2">
           {/* 좌측: 번호 & 도시 프로필 */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
             <div
-              className="w-10 h-10 rounded-2xl flex items-center justify-center text-xl text-white shadow border-2 border-white shrink-0"
+              className="w-9 h-9 md:w-10 md:h-10 rounded-xl md:rounded-2xl flex items-center justify-center text-lg md:text-xl text-white shadow border-2 border-white shrink-0"
               style={{ backgroundColor: student.avatarColor }}
             >
               {student.avatarEmoji}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-black text-sm md:text-base text-slate-800">
+                <span className="font-black text-xs sm:text-sm md:text-base text-slate-800 truncate">
                   {student.number}번 · {student.cityName}
                 </span>
-                <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black">
-                  Lv.{metrics.level} {metrics.levelTitle}
+                <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-black shrink-0">
+                  Lv.{metrics.level}
+                  <span className="hidden sm:inline"> {metrics.levelTitle}</span>
                 </span>
               </div>
               {/* 발전 / 생태 / 인구 3대 지표 */}
-              <div className="flex items-center gap-2 text-[11px] font-extrabold mt-0.5">
-                <span className="text-sky-700">🏗️ 발전 {metrics.devScore}</span>
+              <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-extrabold mt-0.5">
+                <span className="text-sky-700">🏗️{metrics.devScore}</span>
                 <span className={metrics.ecoScore < 30 ? 'text-rose-600 animate-pulse' : 'text-emerald-700'}>
-                  🌿 생태 {metrics.ecoScore}
+                  🌿{metrics.ecoScore}
                 </span>
-                <span className="text-amber-700">👨‍👩‍👧‍👦 인구 {metrics.population}명</span>
+                <span className="text-amber-700">👨‍👩‍👧{metrics.population}명</span>
               </div>
             </div>
           </div>
 
           {/* 우측: 이중 재화 & 로그아웃 */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-black text-amber-800">
-              <span>🧱 {student.coins}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="px-2 sm:px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 text-[11px] sm:text-xs font-black text-amber-800">
+              🧱{student.coins}
             </div>
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-black text-emerald-800">
-              <span>🍃 {student.ecoLeaves}</span>
+            <div className="px-2 sm:px-3 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] sm:text-xs font-black text-emerald-800">
+              🍃{student.ecoLeaves}
             </div>
             <button
               onClick={handleLogout}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+              className="p-1.5 sm:p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
               title="번호 바꾸기 / 나가기"
             >
               <LogOut className="w-4 h-4" />
@@ -997,8 +998,8 @@ export default function App() {
         )}
       </main>
 
-      {/* 하단 고정 독 네비게이션 */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-lg">
+      {/* 하단 고정 독 네비게이션 (모바일 안전 영역 대응) */}
+      <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-lg pb-[env(safe-area-inset-bottom)]">
         <div className="max-w-3xl mx-auto px-2 py-2 grid grid-cols-5 gap-1">
           {[
             { id: 'island', icon: Building2, label: '나의 섬·도시' },
@@ -1093,9 +1094,9 @@ export default function App() {
         />
       )}
 
-      {/* 토스트 알림 */}
+      {/* 토스트 알림 (하단 독 위 배치로 상단 버튼 가림 방지) */}
       {toast && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-slate-900/95 text-white text-xs md:text-sm font-extrabold shadow-2xl flex items-center gap-2 border border-white/15">
+        <div className="pointer-events-none fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[90vw] max-w-md px-4 py-2.5 rounded-2xl bg-slate-900/95 text-white text-xs md:text-sm font-extrabold shadow-2xl flex items-center justify-center gap-2 border border-white/15 text-center">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
           <span>{toast}</span>
         </div>

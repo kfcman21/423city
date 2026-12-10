@@ -75,7 +75,10 @@ export const ActivityGuideBar: React.FC<ActivityGuideBarProps> = ({
   onStartNextMission,
   onOpenOnboarding,
 }) => {
-  const [expanded, setExpanded] = useState(true);
+  // 모바일에서는 3D 섬·광장이 첫 화면에 바로 보이도록 기본 접힘, 태블릿/PC에서는 기본 펼침
+  const [expanded, setExpanded] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  );
   const guide = TAB_GUIDES[currentTab];
 
   return (

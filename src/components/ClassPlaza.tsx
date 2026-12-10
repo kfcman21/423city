@@ -130,12 +130,12 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 max-w-full custom-scrollbar">
           {SAFE_STAMPS.map((st) => (
             <button
               key={st}
               onClick={() => onSendReaction(st)}
-              className="px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-sky-800 transition active:scale-95"
+              className="px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-sky-800 transition active:scale-95 whitespace-nowrap shrink-0"
             >
               {st}
             </button>
@@ -143,10 +143,70 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
         </div>
       </div>
 
+      {/* 모바일 전용: 겹침 없는 4대 랜드마크 2×2 바로가기 */}
+      <div className="grid grid-cols-2 gap-2 sm:hidden">
+        <button
+          type="button"
+          onClick={() => setSubModal('station')}
+          className="bg-white p-3 rounded-2xl shadow-sm border-2 border-sky-200 text-left active:scale-95 transition"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-2xl">🚉</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700 text-[10px] font-black">
+              {student.visitedCities.length}/{KOREA_CITIES.length}
+            </span>
+          </div>
+          <div className="font-extrabold text-xs text-slate-800 mt-1">전국 KTX 기차역</div>
+          <div className="text-[10px] text-slate-500">12도시 여권 스탬프</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubModal('observatory')}
+          className="bg-white p-3 rounded-2xl shadow-sm border-2 border-indigo-200 text-left active:scale-95 transition"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-2xl">🗼</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-black">
+              {student.observatoryCleared ? '🏆정복' : 'p.134'}
+            </span>
+          </div>
+          <div className="font-extrabold text-xs text-slate-800 mt-1">행복시 전망대</div>
+          <div className="text-[10px] text-slate-500">3층 퀴즈 타워 도전</div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubModal('neighbors')}
+          className="bg-white p-3 rounded-2xl shadow-sm border-2 border-emerald-200 text-left active:scale-95 transition"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-2xl">🏘️</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
+              {allStudents.length}명
+            </span>
+          </div>
+          <div className="font-extrabold text-xs text-slate-800 mt-1">이웃 마을 거리</div>
+          <div className="text-[10px] text-slate-500">친구 섬 방문·응원</div>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenElection}
+          className="bg-white p-3 rounded-2xl shadow-sm border-2 border-amber-200 text-left active:scale-95 transition"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-2xl">🏛️</span>
+            <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
+              {state.posters.length}개
+            </span>
+          </div>
+          <div className="font-extrabold text-xs text-slate-800 mt-1">시청·시장 선거장</div>
+          <div className="text-[10px] text-slate-500">포스터 전시·투표</div>
+        </button>
+      </div>
+
       {/* 공용 메타 광장 인터랙티브 맵 */}
       <div
         onClick={handlePlazaClick}
-        className="relative h-[430px] md:h-[490px] rounded-3xl border-4 border-white shadow-xl overflow-hidden cursor-crosshair select-none bg-gradient-to-b from-sky-200 via-emerald-100 to-lime-200"
+        className="relative h-[270px] sm:h-[440px] md:h-[490px] rounded-3xl border-4 border-white shadow-xl overflow-hidden cursor-crosshair select-none bg-gradient-to-b from-sky-200 via-emerald-100 to-lime-200"
       >
         {/* 광장 도로/잔디 장식 */}
         <div className="absolute inset-x-0 top-[46%] h-14 bg-slate-300/60 border-y-2 border-dashed border-white/80 pointer-events-none" />
@@ -159,14 +219,14 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
           🧭 화면 클릭 또는 방향키(WASD)로 아바타를 움직이고 건물을 눌러 입장해 보세요!
         </div>
 
-        {/* 랜드마크 1: 전국 기차역 (좌상단) */}
+        {/* 랜드마크 1~4: 태블릿·PC 광장 내 배치 (모바일은 위쪽 2×2 카드 사용) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             setSubModal('station');
           }}
-          className="absolute top-12 left-5 md:left-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-sky-300 text-left w-40 md:w-48"
+          className="hidden sm:block absolute top-12 left-5 md:left-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-sky-300 text-left w-44 md:w-48"
         >
           <div className="flex items-center justify-between">
             <span className="text-3xl">🚉</span>
@@ -178,14 +238,13 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
           <div className="text-[11px] text-slate-500">평창·나주·부산·5대 도시 탐험</div>
         </button>
 
-        {/* 랜드마크 2: 행복시 전망대 (우상단) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             setSubModal('observatory');
           }}
-          className="absolute top-12 right-5 md:right-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-indigo-300 text-left w-40 md:w-48"
+          className="hidden sm:block absolute top-12 right-5 md:right-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-indigo-300 text-left w-44 md:w-48"
         >
           <div className="flex items-center justify-between">
             <span className="text-3xl">🗼</span>
@@ -197,14 +256,13 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
           <div className="text-[11px] text-slate-500">‘전망대에 올라라!’ 3층 퀴즈</div>
         </button>
 
-        {/* 랜드마크 3: 이웃 마을 거리 (좌하단) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             setSubModal('neighbors');
           }}
-          className="absolute bottom-6 left-5 md:left-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-emerald-300 text-left w-40 md:w-48"
+          className="hidden sm:block absolute bottom-6 left-5 md:left-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-emerald-300 text-left w-44 md:w-48"
         >
           <div className="flex items-center justify-between">
             <span className="text-3xl">🏘️</span>
@@ -216,14 +274,13 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
           <div className="text-[11px] text-slate-500">친구 섬 방문 & 응원 스티커</div>
         </button>
 
-        {/* 랜드마크 4: 행복시 시청 선거 광장 (우하단) */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             onOpenElection();
           }}
-          className="absolute bottom-6 right-5 md:right-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-amber-300 text-left w-40 md:w-48"
+          className="hidden sm:block absolute bottom-6 right-5 md:right-10 z-10 bg-white/95 hover:scale-105 transition p-3 rounded-2xl shadow-lg border-2 border-amber-300 text-left w-44 md:w-48"
         >
           <div className="flex items-center justify-between">
             <span className="text-3xl">🏛️</span>
