@@ -8,7 +8,6 @@ import {
   PlayCircle,
   QrCode,
   RefreshCw,
-  Sparkles,
   Star,
   Tv,
   Zap,

@@ -18,6 +18,7 @@ interface Island3DCanvasProps {
   readOnly?: boolean;
   onCellClick: (x: number, y: number) => void;
   onOpenTripoStudio: () => void;
+  onWebGLFallback?: () => void;
 }
 
 const TERRAIN_COLOR_3D: Record<TerrainType, { color: number; h: number }> = {
@@ -72,6 +73,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
   readOnly = false,
   onCellClick,
   onOpenTripoStudio,
+  onWebGLFallback,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onCellClickRef = useRef(onCellClick);
@@ -79,6 +81,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
 
   const [tripoVersion, setTripoVersion] = useState(0);
   const [loadedTripoSlots, setLoadedTripoSlots] = useState<string[]>([]);
+  const [webglError, setWebglError] = useState(false);
 
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -149,7 +152,14 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     camera.position.set(0, 9.5, 10.5);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    } catch {
+      setWebglError(true);
+      onWebGLFallback?.();
+      return;
+    }
     renderer.setSize(el.clientWidth, el.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
@@ -276,6 +286,17 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
+      const buildingHits = raycaster.intersectObjects(buildingsGroup.children, true);
+      if (buildingHits.length > 0) {
+        let cur: THREE.Object3D | null = buildingHits[0].object;
+        while (cur) {
+          if (typeof cur.userData?.gx === 'number' && typeof cur.userData?.gy === 'number') {
+            onCellClickRef.current(cur.userData.gx, cur.userData.gy);
+            return;
+          }
+          cur = cur.parent;
+        }
+      }
       const hits = raycaster.intersectObjects(pickables, false);
       if (hits.length > 0) {
         const { gx, gy } = hits[0].object.userData as { gx: number; gy: number };
@@ -388,6 +409,8 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
           meshObj = buildProceduralTile(placed.tileId, placed.floors);
         }
         meshObj.position.set(wx, baseY, wz);
+        meshObj.userData.gx = placed.x;
+        meshObj.userData.gy = placed.y;
         bGroup.add(meshObj);
       }
 
@@ -424,6 +447,15 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     controlsRef.current?.target.set(0, 0, 0);
     controlsRef.current?.update();
   };
+
+  if (webglError) {
+    return (
+      <div className="p-8 rounded-3xl bg-sky-50 border-2 border-sky-200 text-center space-y-2">
+        <div className="text-3xl">🗺️</div>
+        <div className="font-extrabold text-sm text-slate-800">이 기기에서는 3D WebGL을 지원하지 않아 2.5D 타일 뷰로 자동 전환했어요!</div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative rounded-3xl overflow-hidden border-4 border-white shadow-xl bg-sky-200">

@@ -67,16 +67,16 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   });
   const [pickedOrder, setPickedOrder] = useState<string[]>([]);
 
-  // 카드 폼 상태
-  const [cardValues, setCardValues] = useState<Record<string, string>>({});
+  // 카드 폼 상태 (이전 제출 내역 복원)
+  const [cardValues, setCardValues] = useState<Record<string, string>>(() => existingSubmission?.payload ?? {});
 
   // 그림판 / 사진 업로드 상태 (M06)
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [brushColor, setBrushColor] = useState('#10b981');
-  const [uploadedPhoto, setUploadedPhoto] = useState<string | undefined>(undefined);
-  const [sketchTitle, setSketchTitle] = useState('');
-  const [sketchNote, setSketchNote] = useState('');
+  const [uploadedPhoto, setUploadedPhoto] = useState<string | undefined>(existingSubmission?.imageDataUrl);
+  const [sketchTitle, setSketchTitle] = useState(existingSubmission?.payload?.title ?? '');
+  const [sketchNote, setSketchNote] = useState(existingSubmission?.payload?.note ?? '');
 
   // 직업 명함 상태 (M11)
   const [jobTitle, setJobTitle] = useState(student.jobCard?.jobTitle ?? '');
@@ -86,8 +86,12 @@ export const MissionModal: React.FC<MissionModalProps> = ({
   const [jobColor, setJobColor] = useState(student.jobCard?.color ?? '#0ea5e9');
 
   // 모둠 역할극 상태 (M12)
-  const [roleplayScene, setRoleplayScene] = useState('');
-  const [groupMembers, setGroupMembers] = useState<number[]>([student.number]);
+  const [roleplayScene, setRoleplayScene] = useState(existingSubmission?.payload?.scene ?? '');
+  const [groupMembers, setGroupMembers] = useState<number[]>(
+    existingSubmission?.groupMembers && existingSubmission.groupMembers.length > 0
+      ? existingSubmission.groupMembers
+      : [student.number],
+  );
 
   useEffect(() => {
     if (mission.activityKind === 'sketch_or_photo' && canvasRef.current) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   LogOut,
   Map,
@@ -56,18 +56,27 @@ function resolveInitialClassCode(): string {
   return sessionStorage.getItem(SESSION_CLASS_KEY) || DEFAULT_CLASS_CODE;
 }
 
+function resolveInitialStudentNumber(initialCode: string): number | null {
+  const savedClass = sessionStorage.getItem(SESSION_CLASS_KEY);
+  const savedNum = sessionStorage.getItem(SESSION_STUDENT_KEY);
+  if (savedClass && savedClass.toUpperCase() !== initialCode.toUpperCase()) {
+    sessionStorage.removeItem(SESSION_STUDENT_KEY);
+    return null;
+  }
+  return savedNum ? Number(savedNum) : null;
+}
+
 export default function App() {
   const [activeClassCode, setActiveClassCode] = useState<string>(() => resolveInitialClassCode());
   const [state, setState] = useState<AppState>(() => loadState(resolveInitialClassCode()));
+  const [currentNumber, setCurrentNumber] = useState<number | null>(() =>
+    resolveInitialStudentNumber(resolveInitialClassCode()),
+  );
   const [viewMode, setViewMode] = useState<'login' | 'student' | 'teacher_portal' | 'teacher' | 'handout'>(() => {
-    const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
-    return saved ? 'student' : 'login';
+    const num = resolveInitialStudentNumber(resolveInitialClassCode());
+    return num !== null ? 'student' : 'login';
   });
   const [handoutReturnTo, setHandoutReturnTo] = useState<'login' | 'teacher_portal' | 'teacher'>('login');
-  const [currentNumber, setCurrentNumber] = useState<number | null>(() => {
-    const saved = sessionStorage.getItem(SESSION_STUDENT_KEY);
-    return saved ? Number(saved) : null;
-  });
 
   const [mainTab, setMainTab] = useState<'island' | 'plaza' | 'missions' | 'election' | 'profile'>('island');
   const [plazaSubTarget, setPlazaSubTarget] = useState<'none' | 'station' | 'neighbors' | 'observatory' | 'wuribot'>('none');
@@ -478,8 +487,61 @@ export default function App() {
   };
 
   const handleApproveAllPending = () => {
-    const pendingIds = state.submissions.filter((s) => s.status === 'pending').map((s) => s.id);
-    pendingIds.forEach((id) => handleReviewSubmission(id, 'approved', false));
+    let approvedCount = 0;
+    commit((prev) => {
+      const pendingList = prev.submissions.filter((s) => s.status === 'pending');
+      approvedCount = pendingList.length;
+      if (approvedCount === 0) return prev;
+
+      const nextStudents = { ...prev.students };
+      const extraSubs: Submission[] = [];
+      const approvedTracker = new Set(
+        prev.submissions.filter((s) => s.status === 'approved').map((s) => `${s.studentNumber}:${s.missionId}`),
+      );
+
+      for (const targetSub of pendingList) {
+        const mission = MISSIONS.find((m) => m.id === targetSub.missionId);
+        if (!mission) continue;
+        const affected =
+          targetSub.groupMembers && targetSub.groupMembers.length > 0
+            ? targetSub.groupMembers
+            : [targetSub.studentNumber];
+        for (const num of affected) {
+          const key = `${num}:${mission.id}`;
+          const st = nextStudents[num] || createInitialStudent(num);
+          if (!approvedTracker.has(key)) {
+            approvedTracker.add(key);
+            nextStudents[num] = {
+              ...st,
+              coins: st.coins + mission.coinReward,
+              ecoLeaves: st.ecoLeaves + mission.ecoReward,
+              badges:
+                mission.badgeId && !st.badges.includes(mission.badgeId)
+                  ? [...st.badges, mission.badgeId]
+                  : st.badges,
+            };
+            if (num !== targetSub.studentNumber) {
+              extraSubs.push({
+                ...targetSub,
+                id: `sub_grp_${Date.now()}_${num}_${mission.id}`,
+                studentNumber: num,
+                status: 'approved',
+              });
+            }
+          }
+        }
+      }
+
+      const nextSubs = prev.submissions.map((s) => (s.status === 'pending' ? { ...s, status: 'approved' as const } : s));
+      return {
+        ...prev,
+        students: nextStudents,
+        submissions: [...extraSubs, ...nextSubs],
+      };
+    });
+    if (approvedCount > 0) {
+      showToast(`✅ 대기 중이던 ${approvedCount}건을 한 번에 모두 승인했습니다!`);
+    }
   };
 
   const handleTriggerEvent = (eventId: string) => {
@@ -534,6 +596,8 @@ export default function App() {
           setViewMode('handout');
         }}
         onEnterStudentClass={(code) => {
+          sessionStorage.removeItem(SESSION_STUDENT_KEY);
+          setCurrentNumber(null);
           setActiveClassCode(code);
           setViewMode('login');
         }}
@@ -593,6 +657,8 @@ export default function App() {
       <LoginScreen
         state={state}
         onSelectClassCode={(code) => {
+          sessionStorage.removeItem(SESSION_STUDENT_KEY);
+          setCurrentNumber(null);
           setActiveClassCode(code);
           showToast(`🏫 '${code}' 교실로 이동했어요!`);
         }}

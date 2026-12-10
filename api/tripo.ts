@@ -78,7 +78,15 @@ export default async function handler(req: ReqLike, res: ResLike) {
       });
     }
 
-    const body = (req.body || {}) as {
+    let rawBody: unknown = req.body || {};
+    if (typeof rawBody === 'string') {
+      try {
+        rawBody = JSON.parse(rawBody);
+      } catch {
+        return res.status(400).json({ error: 'Invalid JSON body' });
+      }
+    }
+    const body = (rawBody || {}) as {
       action?: string;
       prompt?: string;
       imageBase64?: string;

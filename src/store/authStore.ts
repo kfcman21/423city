@@ -194,8 +194,14 @@ export function updateClassroomSummary(
   classCode: string,
   patch: Partial<Pick<ClassroomSummary, 'className' | 'maxStudents' | 'authMode'>>,
 ): void {
+  const cleanPatch: Partial<Pick<ClassroomSummary, 'className' | 'maxStudents' | 'authMode'>> = {};
+  if (patch.className !== undefined) cleanPatch.className = patch.className;
+  if (patch.maxStudents !== undefined) cleanPatch.maxStudents = patch.maxStudents;
+  if (patch.authMode !== undefined) cleanPatch.authMode = patch.authMode;
+  if (Object.keys(cleanPatch).length === 0) return;
+
   const list = loadClassrooms();
-  const next = list.map((c) => (c.classCode === classCode ? { ...c, ...patch } : c));
+  const next = list.map((c) => (c.classCode === classCode ? { ...c, ...cleanPatch } : c));
   saveClassrooms(next);
 }
 

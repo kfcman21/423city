@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Heart, Train, Building, Bot, Users, Trophy, X, Sparkles, Compass } from 'lucide-react';
+import { Heart, Train, Building, Bot, Users, X, Sparkles, Compass } from 'lucide-react';
 import { KOREA_CITIES, OBSERVATORY_QUIZZES, WURIBOT_QA } from '../data/curriculumData';
 import { AppState, StudentState } from '../types';
 import { calcCityMetrics, getClassObservatoryProgress } from '../store/gameStore';
@@ -43,6 +43,13 @@ export const ClassPlaza: React.FC<ClassPlazaProps> = ({
   const [obsFloor, setObsFloor] = useState<1 | 2 | 3 | 4>(student.observatoryCleared ? 4 : 1);
   const [obsIndex, setObsIndex] = useState(0);
   const [obsMessage, setObsMessage] = useState('주사위 대신 퀴즈를 맞혀 1층 → 2층 → 3층 → 전망대 꼭대기에 올라가 보세요!');
+  const [, setNowTick] = useState(0);
+
+  // 아바타 말풍선 8초 뒤 자동 소멸 타이머
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick((t) => t + 1), 2000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (initialSubModal !== 'none') setSubModal(initialSubModal);

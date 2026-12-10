@@ -158,6 +158,10 @@ export const IslandCanvas: React.FC<IslandCanvasProps> = ({
           readOnly={readOnly}
           onCellClick={handleCellClick}
           onOpenTripoStudio={() => onOpenTripoStudio?.(selectedTileId ?? 'custom_eco_landmark')}
+          onWebGLFallback={() => {
+            setViewKind('2d');
+            onNotify('이 기기에서는 2.5D 타일 뷰로 안정적으로 실행돼요!');
+          }}
         />
       ) : (
       /* 메타 공간 2.5D 아이소메트릭 섬 캔버스 */
