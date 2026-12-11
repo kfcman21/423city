@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -39,6 +39,30 @@ function gridToWorld(gx: number, gy: number): [number, number] {
   return [gx - COLS / 2 + 0.5, gy - ROWS / 2 + 0.5];
 }
 
+function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.userData?.sharedAsset) return;
+    if (mesh.geometry) {
+      mesh.geometry.dispose();
+    }
+    if (Array.isArray(mesh.material)) {
+      mesh.material.forEach((m) => m.dispose());
+    } else if (mesh.material) {
+      mesh.material.dispose();
+    }
+  });
+}
+
+function clearGroupSafely(group: THREE.Group): void {
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+    disposeObject3D(child);
+  }
+}
+
 function normalizeModel(root: THREE.Object3D, targetSize: number, targetHeightScale = 1): THREE.Group {
   const wrapper = new THREE.Group();
   const clone = root.clone(true);
@@ -47,6 +71,7 @@ function normalizeModel(root: THREE.Object3D, targetSize: number, targetHeightSc
       const m = obj as THREE.Mesh;
       m.castShadow = true;
       m.receiveShadow = true;
+      m.userData.sharedAsset = true;
     }
   });
   const box = new THREE.Box3().setFromObject(clone);
@@ -78,8 +103,13 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onCellClickRef = useRef(onCellClick);
   onCellClickRef.current = onCellClick;
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const harmonyStatusRef = useRef(metrics.harmonyStatus);
+  harmonyStatusRef.current = metrics.harmonyStatus;
 
   const [tripoVersion, setTripoVersion] = useState(0);
+  const [sceneNonce, setSceneNonce] = useState(0);
   const [loadedTripoSlots, setLoadedTripoSlots] = useState<string[]>([]);
   const [webglError, setWebglError] = useState(false);
 
@@ -92,6 +122,18 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
   const observatoryGroupRef = useRef<THREE.Group | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const birdRef = useRef<THREE.Group | null>(null);
+
+  // SSE/폴링으로 새 state 참조가 들어와도 실제 내 섬 타일 내용이 같으면 3D 재구축하지 않음!
+  const tilesSignature = useMemo(
+    () =>
+      student.tiles
+        .map((t) => `${t.x},${t.y},${t.tileId},${t.floors}`)
+        .sort()
+        .join('|'),
+    [student.tiles],
+  );
+  const latestTilesRef = useRef(student.tiles);
+  latestTilesRef.current = student.tiles;
 
   useEffect(() => {
     const onTripoUpdated = (e: Event) => {
@@ -147,29 +189,36 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     return null;
   }
 
-  // Three.js 씬 초기화
+  // Three.js 씬 초기화 (컨텍스트 손실 자동 복구 + ResizeObserver 포함)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+
+    const initW = Math.max(el.clientWidth || 0, 300);
+    const initH = Math.max(el.clientHeight || 0, 300);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xbae6fd);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(42, el.clientWidth / el.clientHeight, 0.1, 120);
+    const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.1, 120);
     camera.position.set(0, 9.5, 10.5);
     cameraRef.current = camera;
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: false,
+        powerPreference: 'default',
+      });
     } catch {
       setWebglError(true);
       onWebGLFallback?.();
       return;
     }
-    renderer.setSize(el.clientWidth, el.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(initW, initH);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.innerHTML = '';
@@ -275,8 +324,18 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     wingR.position.set(0.28, 0.04, 0);
     bird.add(bBody, bBeak, wingL, wingR);
     bird.position.set(0, 3.2, 0);
+    bird.visible = harmonyStatusRef.current === 'harmony';
     scene.add(bird);
     birdRef.current = bird;
+
+    // 초기 환경 상태 반영
+    if (harmonyStatusRef.current === 'warning') {
+      scene.background = new THREE.Color(0x94a3b8);
+      scene.fog = new THREE.FogExp2(0x94a3b8, 0.065);
+    } else if (harmonyStatusRef.current === 'harmony') {
+      scene.background = new THREE.Color(0x7dd3fc);
+      scene.fog = null;
+    }
 
     // Raycaster 클릭 (드래그 회전과 구분)
     const raycaster = new THREE.Raycaster();
@@ -287,10 +346,11 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       downPos = { x: e.clientX, y: e.clientY };
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (readOnly) return;
+      if (readOnlyRef.current) return;
       const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
       if (dist > 6) return;
       const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
@@ -312,22 +372,50 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       }
     };
 
+    // WebGL 컨텍스트 손실 시 브라우저 자동 복구 허용 + 복구 후 강제 리마운트
+    let contextLost = false;
+    let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      if (recoveryTimer) clearTimeout(recoveryTimer);
+      // 일부 모바일 브라우저는 restored 이벤트를 안 쏘므로 1.2초 후 씬 안전 재초기화
+      recoveryTimer = setTimeout(() => {
+        if (contextLost) {
+          setSceneNonce((n) => n + 1);
+        }
+      }, 1200);
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      if (recoveryTimer) clearTimeout(recoveryTimer);
+      setSceneNonce((n) => n + 1);
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     const onResize = () => {
       if (!el) return;
-      camera.aspect = el.clientWidth / el.clientHeight;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w < 10 || h < 10) return;
+      camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(el.clientWidth, el.clientHeight);
+      renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    resizeObserver?.observe(el);
 
     // 애니메이션 루프
     let rafId = 0;
     const clock = new THREE.Clock();
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      if (contextLost) return;
       const t = clock.getElapsedTime();
 
       buildingsGroup.traverse((obj) => {
@@ -357,13 +445,24 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      if (recoveryTimer) clearTimeout(recoveryTimer);
       window.removeEventListener('resize', onResize);
+      resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      clearGroupSafely(buildingsGroup);
+      clearGroupSafely(avatarGroup);
+      clearGroupSafely(observatoryGroup);
+      disposeObject3D(terrainGroup);
+      disposeObject3D(oceanMesh);
+      disposeObject3D(bird);
       controls.dispose();
       renderer.dispose();
     };
-  }, [readOnly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneNonce]);
 
   // 환경 상태(조화/스모그)에 따른 3D 하늘·안개·철새 업데이트
   useEffect(() => {
@@ -382,9 +481,9 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     if (birdRef.current) {
       birdRef.current.visible = metrics.harmonyStatus === 'harmony';
     }
-  }, [metrics.harmonyStatus]);
+  }, [metrics.harmonyStatus, sceneNonce]);
 
-  // 배치된 타일 + 3D 아바타 + 전망대 동기화 (Tripo .glb 우선 적용!)
+  // 배치된 타일 + 3D 아바타 + 전망대 동기화 (원자적 교체로 깜빡임/사라짐 방지!)
   useEffect(() => {
     let cancelled = false;
     const bGroup = buildingsGroupRef.current;
@@ -392,21 +491,23 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     const oGroup = observatoryGroupRef.current;
     if (!bGroup || !aGroup || !oGroup) return;
 
-    (async () => {
-      bGroup.clear();
-      aGroup.clear();
-      oGroup.clear();
+    const tilesSnapshot = latestTilesRef.current;
 
+    (async () => {
+      const nextBuildings: THREE.Group[] = [];
       const usedTripo: Set<string> = new Set();
 
-      // 1) 배치된 모든 건물/시설 렌더링
-      for (const placed of student.tiles) {
+      // 1) 배치된 모든 건물/시설을 먼저 메모리에 준비 (clear 먼저 하지 않음!)
+      for (const placed of tilesSnapshot) {
         const terrain = ISLAND_GRID[placed.y]?.[placed.x] ?? 'plain';
         const baseY = TERRAIN_COLOR_3D[terrain].h;
         const [wx, wz] = gridToWorld(placed.x, placed.y);
 
         const tripoScene = await resolveTripoGLTF(placed.tileId);
-        if (cancelled) return;
+        if (cancelled) {
+          nextBuildings.forEach(disposeObject3D);
+          return;
+        }
 
         let meshObj: THREE.Group;
         if (tripoScene) {
@@ -419,28 +520,45 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
         meshObj.position.set(wx, baseY, wz);
         meshObj.userData.gx = placed.x;
         meshObj.userData.gy = placed.y;
-        bGroup.add(meshObj);
+        nextBuildings.push(meshObj);
       }
 
-      // 2) 내 3D 아바타 (Tripo player_avatar.glb 우선)
+      // 2) 내 3D 아바타 준비
       const avatarGLTF = await resolveTripoGLTF('player_avatar');
-      if (cancelled) return;
-      if (avatarGLTF) {
-        usedTripo.add('player_avatar');
-        aGroup.add(normalizeModel(avatarGLTF, 0.85));
-      } else {
-        aGroup.add(buildProceduralAvatar(student.avatarColor));
+      if (cancelled) {
+        nextBuildings.forEach(disposeObject3D);
+        return;
       }
+      const nextAvatar = avatarGLTF
+        ? (() => {
+            usedTripo.add('player_avatar');
+            return normalizeModel(avatarGLTF, 0.85);
+          })()
+        : buildProceduralAvatar(student.avatarColor);
 
-      // 3) 동쪽 본토 행복시 전망대 (Tripo observatory_tower.glb 우선)
+      // 3) 동쪽 본토 행복시 전망대 준비
       const obsGLTF = await resolveTripoGLTF('observatory_tower');
-      if (cancelled) return;
-      if (obsGLTF) {
-        usedTripo.add('observatory_tower');
-        oGroup.add(normalizeModel(obsGLTF, 2.6));
-      } else {
-        oGroup.add(buildProceduralObservatory());
+      if (cancelled) {
+        nextBuildings.forEach(disposeObject3D);
+        disposeObject3D(nextAvatar);
+        return;
       }
+      const nextObservatory = obsGLTF
+        ? (() => {
+            usedTripo.add('observatory_tower');
+            return normalizeModel(obsGLTF, 2.6);
+          })()
+        : buildProceduralObservatory();
+
+      // 4) 준비 완료 후 한 번에 원자적 교체 + 기존 GPU 메모리 해제
+      clearGroupSafely(bGroup);
+      nextBuildings.forEach((m) => bGroup.add(m));
+
+      clearGroupSafely(aGroup);
+      aGroup.add(nextAvatar);
+
+      clearGroupSafely(oGroup);
+      oGroup.add(nextObservatory);
 
       setLoadedTripoSlots(Array.from(usedTripo));
     })();
@@ -448,7 +566,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [student.tiles, student.avatarColor, tripoVersion]);
+  }, [tilesSignature, student.avatarColor, tripoVersion, sceneNonce]);
 
   const resetCamera = () => {
     cameraRef.current?.position.set(0, 9.5, 10.5);
@@ -493,7 +611,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
           )}
           <button
             onClick={resetCamera}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 text-[11px] font-extrabold shadow"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/90 hover:bg-white text-slate-700 text-[11px] font-extrabold shadow"
             title="카메라 시점 초기화"
           >
             <RotateCcw className="w-3.5 h-3.5" />
