@@ -364,6 +364,18 @@ export default function App() {
     const mission = MISSIONS.find((m) => m.id === res.missionId);
     if (!mission) return;
 
+    const newSub: Submission = {
+      id: 'sub_' + Date.now() + '_' + student.number,
+      studentNumber: student.number,
+      missionId: res.missionId,
+      status: res.status,
+      payload: res.payload,
+      imageDataUrl: res.imageDataUrl,
+      groupMembers: res.groupMembers,
+      teacherStamp: false,
+      submittedAt: new Date().toISOString(),
+    };
+
     commit((prev) => {
       const alreadyApproved = prev.submissions.some(
         (s) => s.studentNumber === student.number && s.missionId === res.missionId && s.status === 'approved',
@@ -371,18 +383,6 @@ export default function App() {
       const filteredSubs = prev.submissions.filter(
         (s) => !(s.studentNumber === student.number && s.missionId === res.missionId),
       );
-
-      const newSub: Submission = {
-        id: 'sub_' + Date.now() + '_' + student.number,
-        studentNumber: student.number,
-        missionId: res.missionId,
-        status: res.status,
-        payload: res.payload,
-        imageDataUrl: res.imageDataUrl,
-        groupMembers: res.groupMembers,
-        teacherStamp: false,
-        submittedAt: new Date().toISOString(),
-      };
 
       const st = prev.students[student.number];
       const nextSt: StudentState = { ...st, lastActiveAt: new Date().toISOString() };
@@ -402,7 +402,7 @@ export default function App() {
         students: { ...prev.students, [student.number]: nextSt },
         submissions: [newSub, ...filteredSubs],
       };
-    }, { studentNumbers: [student.number], syncClassroom: true });
+    }, { studentNumbers: [student.number], syncConfig: false, upsertSubmissions: [newSub] });
 
     setActiveMission(null);
     if (res.status === 'approved') {
@@ -508,21 +508,30 @@ export default function App() {
   // M14 선거 포스터 저장 & 투표
   const handleSavePoster = (posterData: Omit<ElectionPoster, 'id' | 'createdAt'>) => {
     if (!student) return;
+    const nextPoster: ElectionPoster = {
+      ...posterData,
+      id: 'poster_' + student.number + '_' + Date.now(),
+      createdAt: new Date().toISOString(),
+    };
     commit((prev) => {
       const others = prev.posters.filter((p) => p.candidateNumber !== student.number);
-      const nextPoster: ElectionPoster = {
-        ...posterData,
-        id: 'poster_' + student.number + '_' + Date.now(),
-        createdAt: new Date().toISOString(),
-      };
       return { ...prev, posters: [nextPoster, ...others] };
-    });
+    }, { studentNumbers: [], syncConfig: false, upsertPosters: [nextPoster] });
     showToast('🏛️ 기호 ' + student.number + '번 선거 포스터가 시청 광장에 전시되었어요!');
   };
 
   const handleCastVote = (posterId: string) => {
     if (!student) return;
     const m14 = MISSIONS.find((m) => m.id === 'M14')!;
+    const m14Sub: Submission = {
+      id: 'sub_m14_' + student.number,
+      studentNumber: student.number,
+      missionId: 'M14',
+      status: 'approved',
+      payload: { summary: '행복시 시장 선거 투표 및 참여 완료' },
+      teacherStamp: false,
+      submittedAt: new Date().toISOString(),
+    };
     commit((prev) => {
       const alreadyApproved = prev.submissions.some(
         (s) => s.studentNumber === student.number && s.missionId === 'M14' && s.status === 'approved',
@@ -536,26 +545,18 @@ export default function App() {
         badges:
           m14.badgeId && !st.badges.includes(m14.badgeId) ? [...st.badges, m14.badgeId] : st.badges,
       };
-      const nextSubs = alreadyApproved
-        ? prev.submissions
-        : [
-            {
-              id: 'sub_m14_' + student.number,
-              studentNumber: student.number,
-              missionId: 'M14',
-              status: 'approved' as const,
-              payload: { summary: '행복시 시장 선거 투표 및 참여 완료' },
-              teacherStamp: false,
-              submittedAt: new Date().toISOString(),
-            },
-            ...prev.submissions,
-          ];
+      const nextSubs = alreadyApproved ? prev.submissions : [m14Sub, ...prev.submissions];
       return {
         ...prev,
         students: { ...prev.students, [student.number]: nextSt },
         submissions: nextSubs,
         votes: { ...prev.votes, [student.number]: posterId },
       };
+    }, {
+      studentNumbers: [student.number],
+      syncConfig: false,
+      upsertSubmissions: [m14Sub],
+      upsertVotes: { [student.number]: posterId },
     });
     showToast('🗳️ 소중한 한 표 완료! [M14 행복시 시장 선거] 미션이 인증되었습니다!');
   };
@@ -567,18 +568,42 @@ export default function App() {
     stamp = false,
     feedback?: string,
   ) => {
+    if (!state) return;
+    const targetSub = state.submissions.find((s) => s.id === subId);
+    if (!targetSub) return;
+    const mission = MISSIONS.find((m) => m.id === targetSub.missionId);
+    const affectedNumbers =
+      decision === 'approved' && targetSub.groupMembers && targetSub.groupMembers.length > 0
+        ? targetSub.groupMembers
+        : [targetSub.studentNumber];
+
+    const updatedMainSub: Submission = {
+      ...targetSub,
+      status: decision,
+      teacherStamp: stamp,
+      teacherFeedback: feedback,
+    };
+    const extraSubs: Submission[] = [];
+    if (decision === 'approved' && mission) {
+      for (const num of affectedNumbers) {
+        const already = state.submissions.some(
+          (s) => s.studentNumber === num && s.missionId === mission.id && s.status === 'approved',
+        );
+        if (num !== targetSub.studentNumber && !already) {
+          extraSubs.push({
+            ...targetSub,
+            id: `sub_grp_${Date.now()}_${num}`,
+            studentNumber: num,
+            status: 'approved',
+            teacherStamp: stamp,
+            teacherFeedback: feedback,
+          });
+        }
+      }
+    }
+
     commit((prev) => {
-      const targetSub = prev.submissions.find((s) => s.id === subId);
-      if (!targetSub) return prev;
-      const mission = MISSIONS.find((m) => m.id === targetSub.missionId);
-      const affectedNumbers =
-        decision === 'approved' && targetSub.groupMembers && targetSub.groupMembers.length > 0
-          ? targetSub.groupMembers
-          : [targetSub.studentNumber];
-
       const nextStudents = { ...prev.students };
-      const extraSubs: Submission[] = [];
-
       if (decision === 'approved' && mission) {
         for (const num of affectedNumbers) {
           const st = nextStudents[num] || createInitialStudent(num);
@@ -594,42 +619,63 @@ export default function App() {
                 ? [...st.badges, mission.badgeId]
                 : st.badges,
           };
-          if (num !== targetSub.studentNumber && !already) {
-            extraSubs.push({
-              ...targetSub,
-              id: `sub_grp_${Date.now()}_${num}`,
-              studentNumber: num,
-              status: 'approved',
-              teacherStamp: stamp,
-              teacherFeedback: feedback,
-            });
-          }
         }
       }
 
-      const nextSubs = prev.submissions.map((s) =>
-        s.id === subId ? { ...s, status: decision, teacherStamp: stamp, teacherFeedback: feedback } : s,
-      );
-
+      const nextSubs = prev.submissions.map((s) => (s.id === subId ? updatedMainSub : s));
       return {
         ...prev,
         students: nextStudents,
         submissions: [...extraSubs, ...nextSubs],
       };
+    }, {
+      studentNumbers: decision === 'approved' ? affectedNumbers : [],
+      syncConfig: false,
+      upsertSubmissions: [updatedMainSub, ...extraSubs],
     });
     showToast(decision === 'approved' ? '✅ 승인 및 보상 지급 완료!' : '💬 보완 요청을 전송했습니다.');
   };
 
   const handleApproveAllPending = () => {
-    let approvedCount = 0;
-    commit((prev) => {
-      const pendingList = prev.submissions.filter((s) => s.status === 'pending');
-      approvedCount = pendingList.length;
-      if (approvedCount === 0) return prev;
+    if (!state) return;
+    const pendingList = state.submissions.filter((s) => s.status === 'pending');
+    if (pendingList.length === 0) return;
 
+    const affectedSet = new Set<number>();
+    const updatedSubs: Submission[] = [];
+    const extraSubs: Submission[] = [];
+    const approvedTracker = new Set(
+      state.submissions.filter((s) => s.status === 'approved').map((s) => `${s.studentNumber}:${s.missionId}`),
+    );
+
+    for (const targetSub of pendingList) {
+      updatedSubs.push({ ...targetSub, status: 'approved' });
+      const mission = MISSIONS.find((m) => m.id === targetSub.missionId);
+      if (!mission) continue;
+      const affected =
+        targetSub.groupMembers && targetSub.groupMembers.length > 0
+          ? targetSub.groupMembers
+          : [targetSub.studentNumber];
+      for (const num of affected) {
+        affectedSet.add(num);
+        const key = `${num}:${mission.id}`;
+        if (!approvedTracker.has(key)) {
+          approvedTracker.add(key);
+          if (num !== targetSub.studentNumber) {
+            extraSubs.push({
+              ...targetSub,
+              id: `sub_grp_${Date.now()}_${num}_${mission.id}`,
+              studentNumber: num,
+              status: 'approved',
+            });
+          }
+        }
+      }
+    }
+
+    commit((prev) => {
       const nextStudents = { ...prev.students };
-      const extraSubs: Submission[] = [];
-      const approvedTracker = new Set(
+      const tracker = new Set(
         prev.submissions.filter((s) => s.status === 'approved').map((s) => `${s.studentNumber}:${s.missionId}`),
       );
 
@@ -643,8 +689,8 @@ export default function App() {
         for (const num of affected) {
           const key = `${num}:${mission.id}`;
           const st = nextStudents[num] || createInitialStudent(num);
-          if (!approvedTracker.has(key)) {
-            approvedTracker.add(key);
+          if (!tracker.has(key)) {
+            tracker.add(key);
             nextStudents[num] = {
               ...st,
               coins: st.coins + mission.coinReward,
@@ -654,47 +700,48 @@ export default function App() {
                   ? [...st.badges, mission.badgeId]
                   : st.badges,
             };
-            if (num !== targetSub.studentNumber) {
-              extraSubs.push({
-                ...targetSub,
-                id: `sub_grp_${Date.now()}_${num}_${mission.id}`,
-                studentNumber: num,
-                status: 'approved',
-              });
-            }
           }
         }
       }
 
-      const nextSubs = prev.submissions.map((s) => (s.status === 'pending' ? { ...s, status: 'approved' as const } : s));
+      const pendingIds = new Set(pendingList.map((p) => p.id));
+      const nextSubs = prev.submissions.map((s) =>
+        pendingIds.has(s.id) ? { ...s, status: 'approved' as const } : s,
+      );
       return {
         ...prev,
         students: nextStudents,
         submissions: [...extraSubs, ...nextSubs],
       };
+    }, {
+      studentNumbers: Array.from(affectedSet),
+      syncConfig: false,
+      upsertSubmissions: [...updatedSubs, ...extraSubs],
     });
-    if (approvedCount > 0) {
-      showToast(`✅ 대기 중이던 ${approvedCount}건을 한 번에 모두 승인했습니다!`);
-    }
+    showToast(`✅ 대기 중이던 ${pendingList.length}건을 한 번에 모두 승인했습니다!`);
   };
 
   const handleTriggerEvent = (eventId: string) => {
+    if (!state) return;
     const ev = WORLD_EVENTS.find((e) => e.id === eventId);
     if (!ev) return;
+    const applied: number[] = [];
+    Object.values(state.students).forEach((st) => {
+      if (st.tiles.some((t) => ev.requiredTileIds.includes(t.tileId))) {
+        applied.push(st.number);
+      }
+    });
     commit((prev) => {
       const nextStudents = { ...prev.students };
-      const applied: number[] = [];
-      Object.values(nextStudents).forEach((st) => {
-        const hasRequired = st.tiles.some((t) => ev.requiredTileIds.includes(t.tileId));
-        if (hasRequired) {
-          applied.push(st.number);
-          nextStudents[st.number] = {
-            ...st,
-            coins: st.coins + ev.bonusCoins,
-            ecoLeaves: st.ecoLeaves + ev.bonusEco,
-          };
-        }
-      });
+      for (const num of applied) {
+        const st = nextStudents[num];
+        if (!st) continue;
+        nextStudents[num] = {
+          ...st,
+          coins: st.coins + ev.bonusCoins,
+          ecoLeaves: st.ecoLeaves + ev.bonusEco,
+        };
+      }
       return {
         ...prev,
         students: nextStudents,
@@ -703,7 +750,7 @@ export default function App() {
           activeEvent: { eventId, triggeredAt: new Date().toISOString(), appliedToNumbers: applied },
         },
       };
-    });
+    }, { studentNumbers: applied, syncConfig: true });
     showToast(`⚡ [${ev.title}] 이벤트 카드가 학급 전체에 발동되었습니다!`);
   };
 
@@ -770,7 +817,10 @@ export default function App() {
         <TeacherDashboard
           state={state}
           onUpdateConfig={(patch) => {
-            commit((prev) => ({ ...prev, config: { ...prev.config, ...patch } }));
+            commit((prev) => ({ ...prev, config: { ...prev.config, ...patch } }), {
+              studentNumbers: [],
+              syncConfig: true,
+            });
             updateClassroomSummary(activeClassCode, {
               className: patch.className,
               maxStudents: patch.maxStudents,
@@ -788,7 +838,7 @@ export default function App() {
                 ...prev,
                 students: { ...prev.students, [num]: { ...st, boundDeviceId: undefined, iconPin: undefined } },
               };
-            });
+            }, { studentNumbers: [num], syncConfig: false });
             showToast(`🔓 ${num}번 학생의 기기 잠금 및 그림 PIN이 초기화되었습니다.`);
           }}
           onResetAll={() => {

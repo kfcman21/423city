@@ -184,6 +184,78 @@ function listClassroomSummaries() {
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
+function mergeSubmissions(existingList, incomingList, isExplicitDelta) {
+  const byKey = new Map();
+  for (const sub of Array.isArray(existingList) ? existingList : []) {
+    if (!sub || sub.studentNumber === undefined || !sub.missionId) continue;
+    byKey.set(`${sub.studentNumber}:${sub.missionId}`, sub);
+  }
+
+  for (const inc of Array.isArray(incomingList) ? incomingList : []) {
+    if (!inc || inc.studentNumber === undefined || !inc.missionId) continue;
+    const key = `${inc.studentNumber}:${inc.missionId}`;
+    const cur = byKey.get(key);
+
+    if (!cur) {
+      byKey.set(key, inc);
+      continue;
+    }
+
+    if (isExplicitDelta) {
+      byKey.set(key, inc);
+      continue;
+    }
+
+    const incTime = Date.parse(inc.submittedAt || '') || 0;
+    const curTime = Date.parse(cur.submittedAt || '') || 0;
+
+    if (incTime > curTime) {
+      byKey.set(key, inc);
+      continue;
+    }
+
+    if (inc.id === cur.id) {
+      const reviewed = cur.status === 'pending' && inc.status !== 'pending';
+      const stamped = Boolean(inc.teacherStamp) && !cur.teacherStamp;
+      const feedbackAdded = Boolean(inc.teacherFeedback) && !cur.teacherFeedback;
+      if (reviewed || stamped || feedbackAdded) {
+        byKey.set(key, inc);
+      }
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) =>
+    String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')),
+  );
+}
+
+function mergePosters(existingList, incomingList, isExplicitDelta) {
+  const byCandidate = new Map();
+  for (const p of Array.isArray(existingList) ? existingList : []) {
+    if (!p || p.candidateNumber === undefined) continue;
+    byCandidate.set(Number(p.candidateNumber), p);
+  }
+
+  for (const inc of Array.isArray(incomingList) ? incomingList : []) {
+    if (!inc || inc.candidateNumber === undefined) continue;
+    const key = Number(inc.candidateNumber);
+    const cur = byCandidate.get(key);
+    if (!cur || isExplicitDelta) {
+      byCandidate.set(key, inc);
+      continue;
+    }
+    const incTime = Date.parse(inc.createdAt || '') || 0;
+    const curTime = Date.parse(cur.createdAt || '') || 0;
+    if (incTime >= curTime) {
+      byCandidate.set(key, inc);
+    }
+  }
+
+  return Array.from(byCandidate.values()).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
+  );
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
@@ -459,37 +531,73 @@ const server = http.createServer(async (req, res) => {
         const entry = db.classrooms[code];
         if (!entry) return sendJson(res, 404, { ok: false, error: '학급을 찾을 수 없어요.' });
         const body = await readJsonBody(req);
-        const incoming = body.state;
-        if (!incoming || !incoming.config) {
-          return sendJson(res, 400, { ok: false, error: '잘못된 상태 데이터입니다.' });
-        }
+        const incoming = body.state || {};
 
         const studentNumbers = Array.isArray(body.studentNumbers) ? body.studentNumbers : null;
-        const syncClassroom = body.syncClassroom !== false;
+        const hasDeltaFields =
+          body.syncConfig !== undefined ||
+          Array.isArray(body.upsertSubmissions) ||
+          Array.isArray(body.upsertPosters) ||
+          (body.upsertVotes && typeof body.upsertVotes === 'object');
 
-        if (syncClassroom) {
+        // 1) Config 병합: 명시적 syncConfig=true 이거나 구버전 전체 동기화일 때만 갱신
+        if (body.syncConfig === true && incoming.config) {
           entry.state.config = {
+            ...entry.state.config,
             ...incoming.config,
             classCode: code,
           };
           entry.summary.className = entry.state.config.className;
           entry.summary.maxStudents = entry.state.config.maxStudents;
           entry.summary.authMode = entry.state.config.authMode;
-          entry.state.submissions = Array.isArray(incoming.submissions) ? incoming.submissions : [];
-          entry.state.posters = Array.isArray(incoming.posters) ? incoming.posters : [];
-          entry.state.votes = incoming.votes && typeof incoming.votes === 'object' ? incoming.votes : {};
+        } else if (!hasDeltaFields && body.syncClassroom !== false && incoming.config) {
+          // 구버전 클라이언트 호환: 학생 수 1명만 보낸 경우(학생 미션 제출 등)는 교사 config 덮어쓰기 방지
+          const isSingleStudentPayload = studentNumbers && studentNumbers.length === 1;
+          if (!isSingleStudentPayload) {
+            entry.state.config = {
+              ...entry.state.config,
+              ...incoming.config,
+              classCode: code,
+            };
+            entry.summary.className = entry.state.config.className;
+            entry.summary.maxStudents = entry.state.config.maxStudents;
+            entry.summary.authMode = entry.state.config.authMode;
+          }
         }
 
+        // 2) Submissions 원자적 병합 (절대 전체 배열 덮어쓰기 금지!)
+        if (Array.isArray(body.upsertSubmissions) && body.upsertSubmissions.length > 0) {
+          entry.state.submissions = mergeSubmissions(entry.state.submissions, body.upsertSubmissions, true);
+        } else if (!hasDeltaFields && body.syncClassroom !== false && Array.isArray(incoming.submissions)) {
+          entry.state.submissions = mergeSubmissions(entry.state.submissions, incoming.submissions, false);
+        }
+
+        // 3) Posters 원자적 병합
+        if (Array.isArray(body.upsertPosters) && body.upsertPosters.length > 0) {
+          entry.state.posters = mergePosters(entry.state.posters, body.upsertPosters, true);
+        } else if (!hasDeltaFields && body.syncClassroom !== false && Array.isArray(incoming.posters)) {
+          entry.state.posters = mergePosters(entry.state.posters, incoming.posters, false);
+        }
+
+        // 4) Votes 원자적 병합
+        if (body.upsertVotes && typeof body.upsertVotes === 'object') {
+          entry.state.votes = { ...entry.state.votes, ...body.upsertVotes };
+        } else if (!hasDeltaFields && body.syncClassroom !== false && incoming.votes && typeof incoming.votes === 'object') {
+          entry.state.votes = { ...entry.state.votes, ...incoming.votes };
+        }
+
+        // 5) Students 번호별 원자적 병합
+        const studentsMap = body.studentsPatch || incoming.students;
         if (studentNumbers && studentNumbers.length > 0) {
           for (const rawNum of studentNumbers) {
             const num = Number(rawNum);
             if (!Number.isFinite(num)) continue;
-            if (incoming.students && incoming.students[num]) {
-              entry.state.students[num] = incoming.students[num];
+            if (studentsMap && studentsMap[num]) {
+              entry.state.students[num] = studentsMap[num];
             }
           }
-        } else if (!studentNumbers && incoming.students && typeof incoming.students === 'object') {
-          entry.state.students = { ...entry.state.students, ...incoming.students };
+        } else if (!studentNumbers && studentsMap && typeof studentsMap === 'object') {
+          entry.state.students = { ...entry.state.students, ...studentsMap };
         }
 
         entry.updatedAt = new Date().toISOString();

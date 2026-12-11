@@ -17,6 +17,10 @@ const CHANNEL_NAME = '423city_sync_channel';
 export interface SaveStateOptions {
   studentNumbers?: number[];
   syncClassroom?: boolean;
+  syncConfig?: boolean;
+  upsertSubmissions?: Submission[];
+  upsertPosters?: ElectionPoster[];
+  upsertVotes?: Record<number, string>;
 }
 
 export function getRoomStorageKey(classCode: string): string {
@@ -260,13 +264,49 @@ export function saveState(state: AppState, classCode?: string, options?: SaveSta
   if (supabase) {
     void syncStateToSupabase(state, code, options);
   } else if (isOracleApiEnabled()) {
-    void oracleApiRequest(`/rooms/${encodeURIComponent(code)}`, {
-      method: 'PUT',
-      body: JSON.stringify({
+    const hasDelta =
+      options?.syncConfig !== undefined ||
+      (options?.upsertSubmissions && options.upsertSubmissions.length > 0) ||
+      (options?.upsertPosters && options.upsertPosters.length > 0) ||
+      (options?.upsertVotes && Object.keys(options.upsertVotes).length > 0) ||
+      options?.syncClassroom === false;
+
+    let payload: Record<string, unknown>;
+    if (hasDelta) {
+      const studentsPatch: Record<number, StudentState> = {};
+      if (options?.studentNumbers && options.studentNumbers.length > 0) {
+        for (const num of options.studentNumbers) {
+          if (state.students[num]) studentsPatch[num] = state.students[num];
+        }
+      }
+      payload = {
+        state: options?.syncConfig ? { config: state.config } : {},
+        studentsPatch: Object.keys(studentsPatch).length > 0 ? studentsPatch : undefined,
+        studentNumbers: options?.studentNumbers ?? [],
+        syncConfig: Boolean(options?.syncConfig),
+        upsertSubmissions: options?.upsertSubmissions,
+        upsertPosters: options?.upsertPosters,
+        upsertVotes: options?.upsertVotes,
+      };
+    } else {
+      payload = {
         state,
         studentNumbers: options?.studentNumbers,
         syncClassroom: options?.syncClassroom,
-      }),
+      };
+    }
+
+    void oracleApiRequest<{ ok: boolean; state?: AppState }>(`/rooms/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }).then((res) => {
+      if (res.ok && res.data?.state) {
+        try {
+          localStorage.setItem(key, JSON.stringify(res.data.state));
+        } catch {
+          // 무시
+        }
+      }
     });
   }
 }
@@ -334,9 +374,20 @@ export function subscribeState(callback: (state: AppState | null) => void, class
     }
   }
 
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  if (!supabase && isOracleApiEnabled()) {
+    // 학교 Wi-Fi/절전으로 SSE가 끊겨도 12초마다 안전하게 최신 대기열/상태 동기화
+    pollTimer = setInterval(async () => {
+      if (disposed || document.visibilityState === 'hidden') return;
+      const fresh = await loadStateAsync(code);
+      if (!disposed && fresh) callback(fresh);
+    }, 12000);
+  }
+
   return () => {
     disposed = true;
     if (debounceTimer) clearTimeout(debounceTimer);
+    if (pollTimer) clearInterval(pollTimer);
     window.removeEventListener('storage', onStorage);
     channel?.removeEventListener('message', onMsg);
     if (supabase && rtChannel) {
