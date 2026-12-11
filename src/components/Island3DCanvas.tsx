@@ -210,23 +210,37 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       renderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
+        preserveDrawingBuffer: true,
         powerPreference: 'default',
       });
     } catch {
-      setWebglError(true);
-      onWebGLFallback?.();
-      return;
+      try {
+        renderer = new THREE.WebGLRenderer({
+          antialias: false,
+          alpha: false,
+          preserveDrawingBuffer: true,
+        });
+      } catch {
+        setWebglError(true);
+        onWebGLFallback?.();
+        return;
+      }
     }
     renderer.setSize(initW, initH);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
     el.innerHTML = '';
     el.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.enablePan = false;
+    controls.target.set(0, 0, 0);
     controls.maxPolarAngle = Math.PI / 2.2;
     controls.minDistance = 5;
     controls.maxDistance = 20;
@@ -483,7 +497,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     }
   }, [metrics.harmonyStatus, sceneNonce]);
 
-  // 배치된 타일 + 3D 아바타 + 전망대 동기화 (원자적 교체로 깜빡임/사라짐 방지!)
+  // 배치된 타일 + 3D 아바타 + 전망대 동기화 (0ms 즉시 프로시저럴 렌더 → Tripo 커스텀 모델이 있을 때만 비동기 업그레이드)
   useEffect(() => {
     let cancelled = false;
     const bGroup = buildingsGroupRef.current;
@@ -493,21 +507,15 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
 
     const tilesSnapshot = latestTilesRef.current;
 
-    (async () => {
+    const buildGroupSync = (tripoMap: Map<string, THREE.Object3D | null>) => {
       const nextBuildings: THREE.Group[] = [];
       const usedTripo: Set<string> = new Set();
 
-      // 1) 배치된 모든 건물/시설을 먼저 메모리에 준비 (clear 먼저 하지 않음!)
       for (const placed of tilesSnapshot) {
         const terrain = ISLAND_GRID[placed.y]?.[placed.x] ?? 'plain';
         const baseY = TERRAIN_COLOR_3D[terrain].h;
         const [wx, wz] = gridToWorld(placed.x, placed.y);
-
-        const tripoScene = await resolveTripoGLTF(placed.tileId);
-        if (cancelled) {
-          nextBuildings.forEach(disposeObject3D);
-          return;
-        }
+        const tripoScene = tripoMap.get(placed.tileId) ?? null;
 
         let meshObj: THREE.Group;
         if (tripoScene) {
@@ -523,12 +531,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
         nextBuildings.push(meshObj);
       }
 
-      // 2) 내 3D 아바타 준비
-      const avatarGLTF = await resolveTripoGLTF('player_avatar');
-      if (cancelled) {
-        nextBuildings.forEach(disposeObject3D);
-        return;
-      }
+      const avatarGLTF = tripoMap.get('player_avatar') ?? null;
       const nextAvatar = avatarGLTF
         ? (() => {
             usedTripo.add('player_avatar');
@@ -536,13 +539,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
           })()
         : buildProceduralAvatar(student.avatarColor);
 
-      // 3) 동쪽 본토 행복시 전망대 준비
-      const obsGLTF = await resolveTripoGLTF('observatory_tower');
-      if (cancelled) {
-        nextBuildings.forEach(disposeObject3D);
-        disposeObject3D(nextAvatar);
-        return;
-      }
+      const obsGLTF = tripoMap.get('observatory_tower') ?? null;
       const nextObservatory = obsGLTF
         ? (() => {
             usedTripo.add('observatory_tower');
@@ -550,7 +547,6 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
           })()
         : buildProceduralObservatory();
 
-      // 4) 준비 완료 후 한 번에 원자적 교체 + 기존 GPU 메모리 해제
       clearGroupSafely(bGroup);
       nextBuildings.forEach((m) => bGroup.add(m));
 
@@ -561,7 +557,29 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
       oGroup.add(nextObservatory);
 
       setLoadedTripoSlots(Array.from(usedTripo));
-    })();
+    };
+
+    // 1) 네트워크/IndexedDB 대기 없이 캐시된 Tripo 또는 프로시저럴 3D로 즉시 렌더링
+    buildGroupSync(gltfCacheRef.current);
+
+    // 2) 미확인 슬롯만 백그라운드 조회 후 실제 Tripo .glb가 발견된 경우에만 교체
+    const uniqueSlots = Array.from(
+      new Set([...tilesSnapshot.map((t) => t.tileId), 'player_avatar', 'observatory_tower']),
+    );
+    const uncachedSlots = uniqueSlots.filter((slot) => !gltfCacheRef.current.has(slot));
+    if (uncachedSlots.length > 0) {
+      (async () => {
+        let foundAnyCustom = false;
+        for (const slot of uncachedSlots) {
+          const loaded = await resolveTripoGLTF(slot);
+          if (cancelled) return;
+          if (loaded) foundAnyCustom = true;
+        }
+        if (!cancelled && foundAnyCustom) {
+          buildGroupSync(gltfCacheRef.current);
+        }
+      })();
+    }
 
     return () => {
       cancelled = true;
