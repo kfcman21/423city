@@ -56,7 +56,7 @@ export const TripoStudioModal: React.FC<TripoStudioModalProps> = ({
 
   useEffect(() => {
     refreshMetas();
-    fetch('/api/tripo?action=status')
+    fetch(`${import.meta.env.BASE_URL}api/tripo?action=status`)
       .then((r) => (r.ok ? r.json() : { configured: false }))
       .then((d: { configured?: boolean }) => setApiConfigured(Boolean(d.configured)))
       .catch(() => setApiConfigured(false));
@@ -124,7 +124,7 @@ export const TripoStudioModal: React.FC<TripoStudioModalProps> = ({
         return;
       }
 
-      const startResp = await fetch('/api/tripo', {
+      const startResp = await fetch(`${import.meta.env.BASE_URL}api/tripo`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -140,7 +140,7 @@ export const TripoStudioModal: React.FC<TripoStudioModalProps> = ({
 
       for (let attempt = 0; attempt < 45; attempt++) {
         await new Promise((r) => setTimeout(r, 2500));
-        const pollResp = await fetch(`/api/tripo?action=poll&taskId=${encodeURIComponent(taskId)}`);
+        const pollResp = await fetch(`${import.meta.env.BASE_URL}api/tripo?action=poll&taskId=${encodeURIComponent(taskId)}`);
         const pollData = (await pollResp.json()) as {
           status?: string;
           progress?: number;

@@ -126,7 +126,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
     // 2) public/models/manifest.json에 등록된 정적 Tripo 에셋만 요청 (불필요한 404 콘솔 오류 방지)
     try {
       if (!manifestSlotsRef.current) {
-        const mRes = await fetch('/models/manifest.json');
+        const mRes = await fetch(`${import.meta.env.BASE_URL}models/manifest.json`);
         if (mRes.ok) {
           const mJson = (await mRes.json()) as { slots?: string[] };
           manifestSlotsRef.current = new Set(mJson.slots || []);
@@ -135,7 +135,7 @@ export const Island3DCanvas: React.FC<Island3DCanvasProps> = ({
         }
       }
       if (manifestSlotsRef.current.has(slotId)) {
-        const gltf = await loader.loadAsync(`/models/${slotId}.glb`);
+        const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/${slotId}.glb`);
         gltfCacheRef.current.set(slotId, gltf.scene);
         return gltf.scene;
       }

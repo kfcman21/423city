@@ -25,11 +25,13 @@ import {
   TileDef,
 } from './types';
 import {
+  SaveStateOptions,
   calcCityMetrics,
   createInitialStudent,
   getDeviceId,
   loadState,
-  resetAllData,
+  loadStateAsync,
+  resetAllDataAsync,
   saveState,
   subscribeState,
 } from './store/gameStore';
@@ -43,38 +45,71 @@ import { TripoStudioModal } from './components/TripoStudioModal';
 import { ActivityGuideBar, OnboardingModal } from './components/ActivityGuideBar';
 import { TeacherPortal } from './components/TeacherPortal';
 import { StudentHandoutView } from './components/StudentHandoutView';
-import { DEFAULT_CLASS_CODE, updateClassroomSummary } from './store/authStore';
+import {
+  ensureCleanStorageInit,
+  findClassroomByCode,
+  findClassroomByCodeAsync,
+  loadClassrooms,
+  syncRemoteClassrooms,
+  updateClassroomSummary,
+} from './store/authStore';
+import { isCloudSyncEnabled } from './lib/oracleApi';
 
 const SESSION_STUDENT_KEY = '423city_current_student_num';
 const SESSION_CLASS_KEY = '423city_current_class_code';
 
-function resolveInitialClassCode(): string {
+function resolveInitialClassCode(): string | null {
+  ensureCleanStorageInit();
+  const classrooms = loadClassrooms();
   if (typeof window !== 'undefined') {
     const urlCode = new URLSearchParams(window.location.search).get('class');
-    if (urlCode && urlCode.trim()) return urlCode.trim().toUpperCase();
+    if (urlCode && urlCode.trim()) {
+      const found = findClassroomByCode(urlCode);
+      if (found) return found.classCode;
+    }
   }
-  return sessionStorage.getItem(SESSION_CLASS_KEY) || DEFAULT_CLASS_CODE;
+  try {
+    const savedClass = sessionStorage.getItem(SESSION_CLASS_KEY);
+    if (savedClass) {
+      const found = findClassroomByCode(savedClass);
+      if (found) return found.classCode;
+      sessionStorage.removeItem(SESSION_CLASS_KEY);
+      sessionStorage.removeItem(SESSION_STUDENT_KEY);
+    }
+  } catch {
+    // 무시
+  }
+  return classrooms[0]?.classCode ?? null;
 }
 
-function resolveInitialStudentNumber(initialCode: string): number | null {
-  const savedClass = sessionStorage.getItem(SESSION_CLASS_KEY);
-  const savedNum = sessionStorage.getItem(SESSION_STUDENT_KEY);
-  if (savedClass && savedClass.toUpperCase() !== initialCode.toUpperCase()) {
-    sessionStorage.removeItem(SESSION_STUDENT_KEY);
+function resolveInitialStudentNumber(initialCode: string | null): number | null {
+  if (!initialCode) return null;
+  try {
+    const savedClass = sessionStorage.getItem(SESSION_CLASS_KEY);
+    const savedNum = sessionStorage.getItem(SESSION_STUDENT_KEY);
+    if (savedClass && savedClass.toUpperCase() !== initialCode.toUpperCase()) {
+      sessionStorage.removeItem(SESSION_STUDENT_KEY);
+      return null;
+    }
+    return savedNum ? Number(savedNum) : null;
+  } catch {
     return null;
   }
-  return savedNum ? Number(savedNum) : null;
 }
 
 export default function App() {
-  const [activeClassCode, setActiveClassCode] = useState<string>(() => resolveInitialClassCode());
-  const [state, setState] = useState<AppState>(() => loadState(resolveInitialClassCode()));
+  const [activeClassCode, setActiveClassCode] = useState<string | null>(() => resolveInitialClassCode());
+  const [state, setState] = useState<AppState | null>(() => {
+    const initialCode = resolveInitialClassCode();
+    return initialCode ? loadState(initialCode) : null;
+  });
   const [currentNumber, setCurrentNumber] = useState<number | null>(() =>
     resolveInitialStudentNumber(resolveInitialClassCode()),
   );
   const [viewMode, setViewMode] = useState<'login' | 'student' | 'teacher_portal' | 'teacher' | 'handout'>(() => {
-    const num = resolveInitialStudentNumber(resolveInitialClassCode());
-    return num !== null ? 'student' : 'login';
+    const initialCode = resolveInitialClassCode();
+    const num = resolveInitialStudentNumber(initialCode);
+    return initialCode && num !== null ? 'student' : 'login';
   });
   const [handoutReturnTo, setHandoutReturnTo] = useState<'login' | 'teacher_portal' | 'teacher'>('login');
 
@@ -88,10 +123,107 @@ export default function App() {
   const [chapterFilter, setChapterFilter] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [toast, setToast] = useState<string | null>(null);
 
+  const syncClassCodeUrl = (code: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (code) {
+        url.searchParams.set('class', code);
+      } else {
+        url.searchParams.delete('class');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // 무시
+    }
+  };
+
+  const switchActiveClass = (code: string | null) => {
+    const normalized = code ? code.trim().toUpperCase() : null;
+    setActiveClassCode(normalized);
+    setState(normalized ? loadState(normalized) : null);
+    try {
+      if (normalized) {
+        sessionStorage.setItem(SESSION_CLASS_KEY, normalized);
+      } else {
+        sessionStorage.removeItem(SESSION_CLASS_KEY);
+      }
+    } catch {
+      // 무시
+    }
+    syncClassCodeUrl(normalized);
+  };
+
+  // 클라우드(Supabase 또는 오라클 클라우드 서버) 모드일 때 URL ?class= 또는 원격 학급 목록 초기 동기화
   useEffect(() => {
-    setState(loadState(activeClassCode));
-    sessionStorage.setItem(SESSION_CLASS_KEY, activeClassCode);
-    return subscribeState((next) => setState(next), activeClassCode);
+    if (!isCloudSyncEnabled()) return;
+    let cancelled = false;
+    (async () => {
+      const urlCode =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('class')?.trim().toUpperCase() || null
+          : null;
+
+      const remoteList = await syncRemoteClassrooms();
+      if (cancelled) return;
+
+      if (urlCode) {
+        const found = await findClassroomByCodeAsync(urlCode);
+        if (!cancelled && found) {
+          const remoteState = await loadStateAsync(found.classCode);
+          if (!cancelled) {
+            setActiveClassCode(found.classCode);
+            setState(remoteState);
+            try {
+              sessionStorage.setItem(SESSION_CLASS_KEY, found.classCode);
+            } catch {
+              // 무시
+            }
+          }
+          return;
+        }
+      }
+
+      if (!activeClassCode && remoteList.length > 0) {
+        const firstCode = remoteList[0].classCode;
+        const remoteState = await loadStateAsync(firstCode);
+        if (!cancelled) {
+          setActiveClassCode(firstCode);
+          setState(remoteState);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!activeClassCode) {
+      setState(null);
+      return;
+    }
+    let cancelled = false;
+    const cached = loadState(activeClassCode);
+    if (cached) setState(cached);
+    try {
+      sessionStorage.setItem(SESSION_CLASS_KEY, activeClassCode);
+    } catch {
+      // 무시
+    }
+    if (isCloudSyncEnabled()) {
+      void loadStateAsync(activeClassCode).then((remote) => {
+        if (!cancelled) setState(remote);
+      });
+    }
+    const unsub = subscribeState((next) => {
+      if (!cancelled) setState(next);
+    }, activeClassCode);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, [activeClassCode]);
 
   const showToast = (msg: string) => {
@@ -101,20 +233,22 @@ export default function App() {
     }, 3600);
   };
 
-  const commit = (updater: (prev: AppState) => AppState) => {
+  const commit = (updater: (prev: AppState) => AppState, saveOptions?: SaveStateOptions) => {
+    if (!activeClassCode) return;
     setState((prev) => {
+      if (!prev) return prev;
       const next = updater(prev);
-      saveState(next, activeClassCode);
+      saveState(next, activeClassCode, saveOptions);
       return next;
     });
   };
 
   const student: StudentState | null =
-    currentNumber !== null ? (state.students[currentNumber] ?? null) : null;
+    state && currentNumber !== null ? (state.students[currentNumber] ?? null) : null;
 
   const metrics = useMemo(
-    () => (student ? calcCityMetrics(student, state.submissions) : null),
-    [student, state.submissions],
+    () => (state && student ? calcCityMetrics(student, state.submissions) : null),
+    [state, student],
   );
 
   // 번호 로그인 처리
@@ -146,7 +280,7 @@ export default function App() {
         ...prev,
         students: { ...prev.students, [num]: nextStudent },
       };
-    });
+    }, { studentNumbers: [num], syncClassroom: false });
     sessionStorage.setItem(SESSION_STUDENT_KEY, String(num));
     setCurrentNumber(num);
     setViewMode('student');
@@ -161,7 +295,7 @@ export default function App() {
         const st = prev.students[currentNumber];
         if (!st) return prev;
         return { ...prev, students: { ...prev.students, [currentNumber]: { ...st, online: false } } };
-      });
+      }, { studentNumbers: [currentNumber], syncClassroom: false });
     }
     sessionStorage.removeItem(SESSION_STUDENT_KEY);
     setCurrentNumber(null);
@@ -200,7 +334,7 @@ export default function App() {
           },
         },
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
   };
 
   const handleRemoveTile = (x: number, y: number) => {
@@ -214,7 +348,7 @@ export default function App() {
         ...prev,
         students: { ...prev.students, [st.number]: { ...st, tiles: nextTiles } },
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
   };
 
   // 미션 제출 및 인증 보상 지급
@@ -268,7 +402,7 @@ export default function App() {
         students: { ...prev.students, [student.number]: nextSt },
         submissions: [newSub, ...filteredSubs],
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: true });
 
     setActiveMission(null);
     if (res.status === 'approved') {
@@ -285,7 +419,7 @@ export default function App() {
       const st = prev.students[student.number];
       if (!st) return prev;
       return { ...prev, students: { ...prev.students, [st.number]: { ...st, plazaPos: { x, y } } } };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
   };
 
   const handleSendReaction = (text: string) => {
@@ -297,7 +431,7 @@ export default function App() {
         ...prev,
         students: { ...prev.students, [st.number]: { ...st, plazaReaction: { text, at: Date.now() } } },
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
   };
 
   const handleVisitKoreaCity = (cityId: string) => {
@@ -316,7 +450,7 @@ export default function App() {
           },
         },
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
     showToast('🚆 도시 여권 스탬프 획득! (+20 코인)');
   };
 
@@ -345,7 +479,7 @@ export default function App() {
           },
         },
       };
-    });
+    }, { studentNumbers: [student.number, targetNumber], syncClassroom: false });
     showToast(`❤️ ${targetNumber}번 친구 도시를 응원했어요! (일일 보너스 🍃+10)`);
   };
 
@@ -367,7 +501,7 @@ export default function App() {
           },
         },
       };
-    });
+    }, { studentNumbers: [student.number], syncClassroom: false });
     showToast('🗼 전망대 3층 정복 성공! (+120 코인, +20 에코)');
   };
 
@@ -574,7 +708,7 @@ export default function App() {
   };
 
   // 뷰 분기
-  if (viewMode === 'handout') {
+  if (viewMode === 'handout' && state) {
     return (
       <StudentHandoutView
         state={state}
@@ -585,28 +719,52 @@ export default function App() {
 
   if (viewMode === 'teacher_portal') {
     return (
-      <TeacherPortal
-        onOpenDashboard={(code) => {
-          setActiveClassCode(code);
-          setViewMode('teacher');
-        }}
-        onOpenHandout={(code) => {
-          setActiveClassCode(code);
-          setHandoutReturnTo('teacher_portal');
-          setViewMode('handout');
-        }}
-        onEnterStudentClass={(code) => {
-          sessionStorage.removeItem(SESSION_STUDENT_KEY);
-          setCurrentNumber(null);
-          setActiveClassCode(code);
-          setViewMode('login');
-        }}
-        onBackToLogin={() => setViewMode('login')}
-      />
+      <>
+        <TeacherPortal
+          onOpenDashboard={(code) => {
+            switchActiveClass(code);
+            setViewMode('teacher');
+          }}
+          onOpenHandout={(code) => {
+            switchActiveClass(code);
+            setHandoutReturnTo('teacher_portal');
+            setViewMode('handout');
+          }}
+          onEnterStudentClass={(code) => {
+            sessionStorage.removeItem(SESSION_STUDENT_KEY);
+            setCurrentNumber(null);
+            switchActiveClass(code);
+            setViewMode('login');
+          }}
+          onClassroomCreated={(code) => {
+            switchActiveClass(code);
+          }}
+          onClassroomDeleted={(deletedCode) => {
+            if (activeClassCode && activeClassCode.toUpperCase() === deletedCode.toUpperCase()) {
+              sessionStorage.removeItem(SESSION_STUDENT_KEY);
+              setCurrentNumber(null);
+              const remaining = loadClassrooms();
+              switchActiveClass(remaining[0]?.classCode ?? null);
+            }
+          }}
+          onAllDataReset={() => {
+            sessionStorage.removeItem(SESSION_STUDENT_KEY);
+            setCurrentNumber(null);
+            switchActiveClass(null);
+            showToast('🔄 모든 회원 등록 자료와 학급 기록이 초기화되었습니다.');
+          }}
+          onBackToLogin={() => setViewMode('login')}
+        />
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 text-white text-sm font-extrabold shadow-2xl">
+            {toast}
+          </div>
+        )}
+      </>
     );
   }
 
-  if (viewMode === 'teacher') {
+  if (viewMode === 'teacher' && state && activeClassCode) {
     return (
       <>
         <TeacherDashboard
@@ -634,8 +792,10 @@ export default function App() {
             showToast(`🔓 ${num}번 학생의 기기 잠금 및 그림 PIN이 초기화되었습니다.`);
           }}
           onResetAll={() => {
-            setState(resetAllData(activeClassCode));
-            showToast('🔄 현재 교실 데이터가 초기화되었습니다.');
+            void resetAllDataAsync(activeClassCode).then((cleared) => {
+              setState(cleared);
+              showToast('🔄 현재 교실 학생 데이터가 초기화되었습니다.');
+            });
           }}
           onOpenHandout={() => {
             setHandoutReturnTo('teacher');
@@ -652,23 +812,31 @@ export default function App() {
     );
   }
 
-  if (viewMode === 'login' || !student || !metrics) {
+  if (viewMode === 'login' || !state || !student || !metrics) {
     return (
-      <LoginScreen
-        state={state}
-        onSelectClassCode={(code) => {
-          sessionStorage.removeItem(SESSION_STUDENT_KEY);
-          setCurrentNumber(null);
-          setActiveClassCode(code);
-          showToast(`🏫 '${code}' 교실로 이동했어요!`);
-        }}
-        onLoginStudent={handleLoginStudent}
-        onEnterTeacherPortal={() => setViewMode('teacher_portal')}
-        onOpenStudentHandout={() => {
-          setHandoutReturnTo('login');
-          setViewMode('handout');
-        }}
-      />
+      <>
+        <LoginScreen
+          state={state}
+          onSelectClassCode={(code) => {
+            sessionStorage.removeItem(SESSION_STUDENT_KEY);
+            setCurrentNumber(null);
+            switchActiveClass(code);
+            showToast(`🏫 '${code}' 교실로 이동했어요!`);
+          }}
+          onLoginStudent={handleLoginStudent}
+          onEnterTeacherPortal={() => setViewMode('teacher_portal')}
+          onOpenStudentHandout={() => {
+            if (!state) return;
+            setHandoutReturnTo('login');
+            setViewMode('handout');
+          }}
+        />
+        {toast && (
+          <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900 text-white text-sm font-extrabold shadow-2xl">
+            {toast}
+          </div>
+        )}
+      </>
     );
   }
 

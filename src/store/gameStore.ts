@@ -1,4 +1,6 @@
 import { ISLAND_GRID, MISSIONS, TILE_CATALOG } from '../data/curriculumData';
+import { getOracleApiBase, isOracleApiEnabled, oracleApiRequest } from '../lib/oracleApi';
+import { supabase } from '../lib/supabaseClient';
 import {
   AppState,
   CityMetrics,
@@ -9,21 +11,29 @@ import {
   Submission,
 } from '../types';
 
-const DEFAULT_CLASS_CODE = '423-HAPPY';
 const DEVICE_KEY = '423city_device_id';
 const CHANNEL_NAME = '423city_sync_channel';
 
-function getRoomStorageKey(classCode: string): string {
+export interface SaveStateOptions {
+  studentNumbers?: number[];
+  syncClassroom?: boolean;
+}
+
+export function getRoomStorageKey(classCode: string): string {
   return `423city_room_${classCode.trim().toUpperCase()}`;
 }
 
 export function getDeviceId(): string {
-  let id = localStorage.getItem(DEVICE_KEY);
-  if (!id) {
-    id = 'dev_' + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem(DEVICE_KEY, id);
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = 'dev_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'dev_temp';
   }
-  return id;
 }
 
 export function createInitialStudent(num: number): StudentState {
@@ -50,176 +60,6 @@ export function createInitialStudent(num: number): StudentState {
   };
 }
 
-function createSeedState(): AppState {
-  // 수업 데모와 이웃 방문 체험을 위해 샘플 이웃 4명(1, 5, 12, 19번)의 섬·명함·포스터 미리 구성
-  const s1 = createInitialStudent(1);
-  s1.cityName = '바람언덕 에코섬';
-  s1.avatarEmoji = '🦊';
-  s1.coins = 460;
-  s1.ecoLeaves = 75;
-  s1.badges = ['detective', 'train_traveler', 'bird_guardian', 'eco_planner'];
-  s1.online = true;
-  s1.tiles = [
-    { x: 3, y: 1, tileId: 'wind_turbine', floors: 1 },
-    { x: 4, y: 1, tileId: 'eco_bridge', floors: 1 },
-    { x: 1, y: 2, tileId: 'mudflat_sanctuary', floors: 1 },
-    { x: 3, y: 3, tileId: 'river_restore', floors: 1 },
-    { x: 4, y: 4, tileId: 'rain_garden', floors: 1 },
-    { x: 5, y: 3, tileId: 'apartment', floors: 5 },
-    { x: 6, y: 3, tileId: 'apartment', floors: 4 },
-    { x: 7, y: 3, tileId: 'apartment', floors: 3 },
-    { x: 5, y: 4, tileId: 'apartment', floors: 2 },
-    { x: 6, y: 4, tileId: 'apartment', floors: 2 },
-    { x: 7, y: 4, tileId: 'apartment', floors: 2 },
-    { x: 8, y: 3, tileId: 'bridge', floors: 1 },
-    { x: 4, y: 5, tileId: 'hospital', floors: 1 },
-    { x: 5, y: 5, tileId: 'monorail', floors: 1 },
-  ];
-  s1.jobCard = {
-    studentNumber: 1,
-    jobTitle: '친환경 물 순환 건축가',
-    workplace: '행복시 에코 연구소',
-    roleDesc: '안동시처럼 빗물을 재활용하고 생태 통로를 설계해요!',
-    emoji: '💧',
-    color: '#0ea5e9',
-  };
-
-  const s5 = createInitialStudent(5);
-  s5.cityName = '하늘철도 스카이시';
-  s5.avatarEmoji = '🐼';
-  s5.coins = 520;
-  s5.ecoLeaves = 50;
-  s5.badges = ['detective', 'skyline_builder', 'transit_pro'];
-  s5.online = true;
-  s5.tiles = [
-    { x: 5, y: 3, tileId: 'apartment', floors: 12 },
-    { x: 6, y: 3, tileId: 'apartment', floors: 10 },
-    { x: 7, y: 3, tileId: 'apartment', floors: 8 },
-    { x: 5, y: 4, tileId: 'apartment', floors: 6 },
-    { x: 6, y: 4, tileId: 'apartment', floors: 5 },
-    { x: 7, y: 4, tileId: 'apartment', floors: 4 },
-    { x: 4, y: 4, tileId: 'hospital', floors: 1 },
-    { x: 4, y: 5, tileId: 'library', floors: 1 },
-    { x: 5, y: 5, tileId: 'mall', floors: 1 },
-    { x: 2, y: 3, tileId: 'monorail', floors: 1 },
-    { x: 8, y: 4, tileId: 'bridge', floors: 1 },
-    { x: 3, y: 1, tileId: 'wind_turbine', floors: 1 },
-    { x: 3, y: 4, tileId: 'river_restore', floors: 1 },
-  ];
-  s5.jobCard = {
-    studentNumber: 5,
-    jobTitle: '모노레일 기관사',
-    workplace: '행복시 대중교통 본부',
-    roleDesc: '지옥철 없는 빠르고 안전한 하늘 철도를 운전해요!',
-    emoji: '🚝',
-    color: '#8b5cf6',
-  };
-
-  const s12 = createInitialStudent(12);
-  s12.cityName = '물떼새 평화섬';
-  s12.avatarEmoji = '🐸';
-  s12.coins = 380;
-  s12.ecoLeaves = 95;
-  s12.badges = ['detective', 'bird_guardian', 'eco_planner', 'island_master'];
-  s12.tiles = [
-    { x: 0, y: 2, tileId: 'mudflat_sanctuary', floors: 1 },
-    { x: 1, y: 3, tileId: 'beach_resort', floors: 1 },
-    { x: 2, y: 2, tileId: 'rice_field', floors: 1 },
-    { x: 3, y: 1, tileId: 'ski_resort', floors: 1 },
-    { x: 4, y: 1, tileId: 'eco_bridge', floors: 1 },
-    { x: 3, y: 3, tileId: 'river_restore', floors: 1 },
-    { x: 6, y: 2, tileId: 'artificial_lake', floors: 1 },
-    { x: 5, y: 3, tileId: 'apartment', floors: 3 },
-  ];
-
-  const seedSubmissions: Submission[] = [
-    {
-      id: 'sub_seed_1',
-      studentNumber: 1,
-      missionId: 'M01',
-      status: 'approved',
-      payload: { summary: '자동 채점 완료' },
-      teacherStamp: true,
-      submittedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    },
-    {
-      id: 'sub_seed_2',
-      studentNumber: 1,
-      missionId: 'M06',
-      status: 'pending',
-      payload: {
-        title: '태양광 + 빗물 정원 공원',
-        note: '지붕에 태양열 판을 깔고 안동시처럼 빗물을 모아 나무에 물을 주는 공원을 설계했어요!',
-      },
-      teacherStamp: false,
-      submittedAt: new Date(Date.now() - 3600000).toISOString(),
-    },
-    {
-      id: 'sub_seed_3',
-      studentNumber: 5,
-      missionId: 'M09',
-      status: 'approved',
-      payload: { summary: '수직 증축 45층 달성' },
-      teacherStamp: true,
-      submittedAt: new Date(Date.now() - 7200000).toISOString(),
-    },
-  ];
-
-  const seedPosters: ElectionPoster[] = [
-    {
-      id: 'poster_seed_1',
-      candidateNumber: 1,
-      memberNumbers: [1, 12],
-      cityName: '바람언덕 에코섬',
-      slogan: '자연과 사람이 함께 웃는 초록 행복시!',
-      pledges: [
-        '안동시처럼 모든 공원에 빗물 순환 정원 설치',
-        '검은머리물떼새를 지키는 갯벌 보호 구역 지정',
-        '매연 없는 전기 모노레일과 자전거 도로 확대',
-      ],
-      themeColor: '#10b981',
-      avatarEmoji: '🦊',
-      createdAt: new Date(Date.now() - 5000000).toISOString(),
-    },
-    {
-      id: 'poster_seed_5',
-      candidateNumber: 5,
-      memberNumbers: [5],
-      cityName: '하늘철도 스카이시',
-      slogan: '지옥철 ZERO! 10분 만에 어디든 가는 편리한 행복시!',
-      pledges: [
-        '대구형 하늘 모노레일 3개 노선 개통으로 교통 혼잡 해결',
-        '아파트 10채마다 어린이 도서관·소아병원 꼭 배치',
-        '재활용 분리수거 로봇으로 쓰레기 문제 해결',
-      ],
-      themeColor: '#6366f1',
-      avatarEmoji: '🐼',
-      createdAt: new Date(Date.now() - 4000000).toISOString(),
-    },
-  ];
-
-  return {
-    config: {
-      className: '4학년 2반 행복시',
-      classCode: '423-HAPPY',
-      maxStudents: 28,
-      authMode: 'pure',
-      unlockedMissionOrder: 14,
-      isPaused: false,
-      teacherPin: '4230',
-      electionRevealed: false,
-    },
-    students: {
-      1: s1,
-      5: s5,
-      12: s12,
-    },
-    submissions: seedSubmissions,
-    posters: seedPosters,
-    votes: { 12: 'poster_seed_1' },
-  };
-}
-
 export function createEmptyClassState(opts: {
   classCode: string;
   className: string;
@@ -228,35 +68,18 @@ export function createEmptyClassState(opts: {
   maxStudents: number;
   authMode: AppState['config']['authMode'];
   unlockedMissionOrder: number;
-  includeDemoNeighbors?: boolean;
 }): AppState {
-  if (opts.includeDemoNeighbors) {
-    const seed = createSeedState();
-    return {
-      ...seed,
-      config: {
-        ...seed.config,
-        classCode: opts.classCode,
-        className: opts.className,
-        teacherId: opts.teacherId,
-        teacherName: opts.teacherName,
-        maxStudents: opts.maxStudents,
-        authMode: opts.authMode,
-        unlockedMissionOrder: opts.unlockedMissionOrder,
-      },
-    };
-  }
   return {
     config: {
       className: opts.className,
-      classCode: opts.classCode,
+      classCode: opts.classCode.trim().toUpperCase(),
       teacherId: opts.teacherId,
       teacherName: opts.teacherName,
       maxStudents: opts.maxStudents,
       authMode: opts.authMode,
       unlockedMissionOrder: opts.unlockedMissionOrder,
       isPaused: false,
-      teacherPin: '4230',
+      teacherPin: '',
       electionRevealed: false,
     },
     students: {},
@@ -266,23 +89,102 @@ export function createEmptyClassState(opts: {
   };
 }
 
-export function loadState(classCode = DEFAULT_CLASS_CODE): AppState {
-  const key = getRoomStorageKey(classCode);
+export function loadState(classCode: string): AppState | null {
+  const normalized = classCode.trim().toUpperCase();
+  if (!normalized) return null;
+  const key = getRoomStorageKey(normalized);
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) {
-      // 기본 데모 교실인 경우 시드 데이터 생성
-      const seed = createSeedState();
-      if (classCode.toUpperCase() !== DEFAULT_CLASS_CODE) {
-        seed.config.classCode = classCode.toUpperCase();
-        seed.config.className = `${classCode.toUpperCase()} 교실`;
-      }
-      localStorage.setItem(key, JSON.stringify(seed));
-      return seed;
-    }
+    if (!raw) return null;
     return JSON.parse(raw) as AppState;
   } catch {
-    return createSeedState();
+    return null;
+  }
+}
+
+export async function loadStateAsync(classCode: string): Promise<AppState | null> {
+  const normalized = classCode.trim().toUpperCase();
+  if (!normalized) return null;
+
+  if (!supabase && isOracleApiEnabled()) {
+    const res = await oracleApiRequest<{ state: AppState | null }>(
+      `/rooms/${encodeURIComponent(normalized)}`,
+    );
+    if (res.ok && res.data) {
+      if (res.data.state) {
+        try {
+          localStorage.setItem(getRoomStorageKey(normalized), JSON.stringify(res.data.state));
+        } catch {
+          // 무시
+        }
+        return res.data.state;
+      }
+      try {
+        localStorage.removeItem(getRoomStorageKey(normalized));
+      } catch {
+        // 무시
+      }
+      return null;
+    }
+    return loadState(normalized);
+  }
+
+  if (!supabase) {
+    return loadState(normalized);
+  }
+
+  try {
+    const [{ data: room, error: roomErr }, { data: studentRows, error: stErr }] = await Promise.all([
+      supabase
+        .from('classrooms')
+        .select('class_code, class_name, teacher_id, teacher_name, max_students, auth_mode, config_json, submissions_json, posters_json, votes_json')
+        .eq('class_code', normalized)
+        .maybeSingle(),
+      supabase
+        .from('classroom_students')
+        .select('student_number, student_json')
+        .eq('class_code', normalized),
+    ]);
+
+    if (roomErr || !room) {
+      return loadState(normalized);
+    }
+
+    const students: Record<number, StudentState> = {};
+    if (!stErr && Array.isArray(studentRows)) {
+      for (const row of studentRows) {
+        const num = Number(row.student_number);
+        if (Number.isFinite(num) && row.student_json) {
+          students[num] = row.student_json as StudentState;
+        }
+      }
+    }
+
+    const configBase = (room.config_json || {}) as AppState['config'];
+    const assembled: AppState = {
+      config: {
+        ...configBase,
+        classCode: room.class_code,
+        className: room.class_name,
+        teacherId: room.teacher_id,
+        teacherName: room.teacher_name,
+        maxStudents: room.max_students,
+        authMode: room.auth_mode,
+      },
+      students,
+      submissions: Array.isArray(room.submissions_json) ? (room.submissions_json as Submission[]) : [],
+      posters: Array.isArray(room.posters_json) ? (room.posters_json as ElectionPoster[]) : [],
+      votes: (room.votes_json && typeof room.votes_json === 'object' ? room.votes_json : {}) as Record<number, string>,
+    };
+
+    try {
+      localStorage.setItem(getRoomStorageKey(normalized), JSON.stringify(assembled));
+    } catch {
+      // 캐시 저장 실패 무시
+    }
+    return assembled;
+  } catch {
+    return loadState(normalized);
   }
 }
 
@@ -291,16 +193,89 @@ if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   channel = new BroadcastChannel(CHANNEL_NAME);
 }
 
-export function saveState(state: AppState, classCode?: string): void {
-  const code = (classCode || state.config.classCode || DEFAULT_CLASS_CODE).toUpperCase();
-  const key = getRoomStorageKey(code);
-  localStorage.setItem(key, JSON.stringify(state));
-  channel?.postMessage({ type: 'STATE_UPDATE', classCode: code, timestamp: Date.now() });
+async function syncStateToSupabase(
+  state: AppState,
+  code: string,
+  options?: SaveStateOptions,
+): Promise<void> {
+  if (!supabase) return;
+  const now = new Date().toISOString();
+  const tasks: PromiseLike<unknown>[] = [];
+
+  if (options?.syncClassroom !== false) {
+    tasks.push(
+      supabase
+        .from('classrooms')
+        .update({
+          class_name: state.config.className,
+          max_students: state.config.maxStudents,
+          auth_mode: state.config.authMode,
+          config_json: state.config,
+          submissions_json: state.submissions,
+          posters_json: state.posters,
+          votes_json: state.votes,
+          updated_at: now,
+        })
+        .eq('class_code', code),
+    );
+  }
+
+  const targetNumbers =
+    options?.studentNumbers && options.studentNumbers.length > 0
+      ? options.studentNumbers
+      : Object.keys(state.students).map((n) => Number(n));
+
+  const studentRows = targetNumbers
+    .map((num) => state.students[num])
+    .filter((st): st is StudentState => Boolean(st))
+    .map((st) => ({
+      class_code: code,
+      student_number: st.number,
+      student_json: st,
+      updated_at: now,
+    }));
+
+  if (studentRows.length > 0) {
+    tasks.push(
+      supabase
+        .from('classroom_students')
+        .upsert(studentRows, { onConflict: 'class_code,student_number' }),
+    );
+  }
+
+  await Promise.allSettled(tasks);
 }
 
-export function subscribeState(callback: (state: AppState) => void, classCode = DEFAULT_CLASS_CODE): () => void {
-  const code = classCode.toUpperCase();
+export function saveState(state: AppState, classCode?: string, options?: SaveStateOptions): void {
+  const code = (classCode || state.config.classCode || '').trim().toUpperCase();
+  if (!code) return;
   const key = getRoomStorageKey(code);
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // 무시
+  }
+  channel?.postMessage({ type: 'STATE_UPDATE', classCode: code, timestamp: Date.now() });
+
+  if (supabase) {
+    void syncStateToSupabase(state, code, options);
+  } else if (isOracleApiEnabled()) {
+    void oracleApiRequest(`/rooms/${encodeURIComponent(code)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        state,
+        studentNumbers: options?.studentNumbers,
+        syncClassroom: options?.syncClassroom,
+      }),
+    });
+  }
+}
+
+export function subscribeState(callback: (state: AppState | null) => void, classCode: string): () => void {
+  const code = classCode.trim().toUpperCase();
+  if (!code) return () => {};
+  const key = getRoomStorageKey(code);
+
   const onStorage = (e: StorageEvent) => {
     if (e.key === key) callback(loadState(code));
   };
@@ -312,15 +287,71 @@ export function subscribeState(callback: (state: AppState) => void, classCode = 
   };
   window.addEventListener('storage', onStorage);
   channel?.addEventListener('message', onMsg);
+
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+  let rtChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+  let eventSource: EventSource | null = null;
+
+  const scheduleRemoteRefresh = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(async () => {
+      if (disposed) return;
+      const fresh = await loadStateAsync(code);
+      if (!disposed) callback(fresh);
+    }, 180);
+  };
+
+  if (supabase) {
+    rtChannel = supabase
+      .channel(`423city_room_${code}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'classrooms', filter: `class_code=eq.${code}` },
+        scheduleRemoteRefresh,
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'classroom_students', filter: `class_code=eq.${code}` },
+        scheduleRemoteRefresh,
+      )
+      .subscribe();
+  } else if (isOracleApiEnabled() && typeof EventSource !== 'undefined') {
+    try {
+      eventSource = new EventSource(`${getOracleApiBase()}/rooms/${encodeURIComponent(code)}/events`);
+      eventSource.onmessage = (evt) => {
+        try {
+          const parsed = JSON.parse(evt.data) as { type?: string };
+          if (parsed.type === 'updated' || parsed.type === 'created' || parsed.type === 'deleted') {
+            scheduleRemoteRefresh();
+          }
+        } catch {
+          // 무시
+        }
+      };
+    } catch {
+      eventSource = null;
+    }
+  }
+
   return () => {
+    disposed = true;
+    if (debounceTimer) clearTimeout(debounceTimer);
     window.removeEventListener('storage', onStorage);
     channel?.removeEventListener('message', onMsg);
+    if (supabase && rtChannel) {
+      void supabase.removeChannel(rtChannel);
+    }
+    if (eventSource) {
+      eventSource.close();
+    }
   };
 }
 
-export function resetAllData(classCode = DEFAULT_CLASS_CODE): AppState {
+export function resetAllData(classCode: string): AppState | null {
   const prev = loadState(classCode);
-  const seed = createEmptyClassState({
+  if (!prev) return null;
+  const cleared = createEmptyClassState({
     classCode: prev.config.classCode,
     className: prev.config.className,
     teacherId: prev.config.teacherId,
@@ -328,10 +359,47 @@ export function resetAllData(classCode = DEFAULT_CLASS_CODE): AppState {
     maxStudents: prev.config.maxStudents,
     authMode: prev.config.authMode,
     unlockedMissionOrder: prev.config.unlockedMissionOrder,
-    includeDemoNeighbors: classCode.toUpperCase() === DEFAULT_CLASS_CODE,
   });
-  saveState(seed, classCode);
-  return seed;
+  saveState(cleared, classCode, { syncClassroom: true, studentNumbers: [] });
+  return cleared;
+}
+
+export async function resetAllDataAsync(classCode: string): Promise<AppState | null> {
+  const normalized = classCode.trim().toUpperCase();
+  const prev = (await loadStateAsync(normalized)) ?? loadState(normalized);
+  if (!prev) return null;
+
+  const cleared = createEmptyClassState({
+    classCode: prev.config.classCode,
+    className: prev.config.className,
+    teacherId: prev.config.teacherId,
+    teacherName: prev.config.teacherName,
+    maxStudents: prev.config.maxStudents,
+    authMode: prev.config.authMode,
+    unlockedMissionOrder: prev.config.unlockedMissionOrder,
+  });
+
+  if (supabase) {
+    await supabase.from('classroom_students').delete().eq('class_code', normalized);
+    await supabase
+      .from('classrooms')
+      .update({
+        config_json: cleared.config,
+        submissions_json: [],
+        posters_json: [],
+        votes_json: {},
+        updated_at: new Date().toISOString(),
+      })
+      .eq('class_code', normalized);
+  } else if (isOracleApiEnabled()) {
+    await oracleApiRequest(`/rooms/${encodeURIComponent(normalized)}/reset`, {
+      method: 'POST',
+    });
+  }
+
+  localStorage.setItem(getRoomStorageKey(normalized), JSON.stringify(cleared));
+  channel?.postMessage({ type: 'STATE_UPDATE', classCode: normalized, timestamp: Date.now() });
+  return cleared;
 }
 
 export function getHousingLotCoords(): { x: number; y: number }[] {
@@ -437,7 +505,7 @@ export function canBuildHousingAt(
     return { ok: true, isUpgrade: false };
   }
   if (existing.tileId !== 'apartment') {
-    return { ok: false, reason: '이미 다른 시설이 지어져 있어요.' , isUpgrade: false};
+    return { ok: false, reason: '이미 다른 시설이 지어져 있어요.', isUpgrade: false };
   }
   if (existing.floors >= 25) {
     return { ok: false, reason: '교과서 p.125 규칙: 한 땅에는 최대 25층까지만 지을 수 있어요!', isUpgrade: false };

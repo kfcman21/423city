@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ShieldCheck,
   Sparkles,
@@ -9,14 +9,16 @@ import {
   BookOpen,
   FileText,
   KeyRound,
+  School,
 } from 'lucide-react';
 import { AVATAR_COLORS, AVATAR_EMOJIS, PIN_ICONS, TEXTBOOK_SOURCE } from '../data/curriculumData';
-import { AppState, StudentState } from '../types';
+import { AppState, ClassroomSummary, StudentState } from '../types';
 import { getDeviceId } from '../store/gameStore';
-import { findClassroomByCode, loadClassrooms } from '../store/authStore';
+import { findClassroomByCodeAsync, loadClassrooms, syncRemoteClassrooms } from '../store/authStore';
+import { isCloudSyncEnabled } from '../lib/oracleApi';
 
 interface LoginScreenProps {
-  state: AppState;
+  state: AppState | null;
   onSelectClassCode: (code: string) => void;
   onLoginStudent: (
     num: number,
@@ -33,7 +35,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onEnterTeacherPortal,
   onOpenStudentHandout,
 }) => {
-  const { config, students } = state;
   const [selectedNum, setSelectedNum] = useState<number | null>(null);
   const [step, setStep] = useState<'grid' | 'setup' | 'pin_verify'>('grid');
   const [cityName, setCityName] = useState('');
@@ -42,11 +43,147 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [pinDraft, setPinDraft] = useState<string[]>([]);
   const [codeInput, setCodeInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [searchingCode, setSearchingCode] = useState(false);
+  const [availableClassrooms, setAvailableClassrooms] = useState<ClassroomSummary[]>(() => loadClassrooms());
 
-  const availableClassrooms = loadClassrooms();
+  const activeClassCode = state?.config.classCode ?? null;
+  const cloudMode = isCloudSyncEnabled();
 
-  const numbers = Array.from({ length: config.maxStudents }, (_, i) => i + 1);
+  useEffect(() => {
+    setSelectedNum(null);
+    setStep('grid');
+    setPinDraft([]);
+    setErrorMsg('');
+  }, [activeClassCode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (cloudMode) {
+      void syncRemoteClassrooms().then((list) => {
+        if (!cancelled) setAvailableClassrooms(list);
+      });
+    } else {
+      setAvailableClassrooms(loadClassrooms());
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudMode, activeClassCode]);
+
   const deviceId = getDeviceId();
+
+  const handleSwitchClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchingCode) return;
+    setErrorMsg('');
+    const normalized = codeInput.trim().toUpperCase();
+    if (!normalized) {
+      setErrorMsg('학급 코드를 입력해 주세요.');
+      return;
+    }
+    setSearchingCode(true);
+    try {
+      const found = await findClassroomByCodeAsync(normalized);
+      if (!found) {
+        setErrorMsg(`학급 코드 '${normalized}' 교실을 찾을 수 없어요. 선생님께 코드를 확인해 주세요!`);
+        return;
+      }
+      onSelectClassCode(found.classCode);
+      setCodeInput('');
+    } finally {
+      setSearchingCode(false);
+    }
+  };
+
+  if (!state) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-sky-100 via-emerald-50 to-amber-50 flex flex-col items-center justify-center p-4 md:p-8">
+        <div className="w-full max-w-3xl flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-sky-500 text-white flex items-center justify-center text-2xl shadow-lg shadow-emerald-200">
+              🏙️
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-800">
+                  423 City
+                </h1>
+                <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                  4학년 3단원 메타월드 · {TEXTBOOK_SOURCE.publisher}
+                </span>
+              </div>
+              <p className="text-xs md:text-sm text-slate-600">
+                선생님이 학급을 개설하면 학생 번호 입장이 시작됩니다.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onEnterTeacherPortal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs md:text-sm shadow-md transition"
+          >
+            <UserCog className="w-4 h-4" />
+            교사 회원가입 · 교실 개설
+          </button>
+        </div>
+
+        <div className="w-full max-w-3xl bg-white/95 backdrop-blur rounded-3xl shadow-xl border border-white/80 p-8 md:p-12 text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-3xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <School className="w-9 h-9" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl md:text-2xl font-black text-slate-800">
+              아직 개설된 학급이 없어요
+            </h2>
+            <p className="text-sm text-slate-600 max-w-md mx-auto">
+              먼저 <strong>선생님 회원가입</strong> 후 우리 반 전용 학급을 개설해 주세요.
+              개설이 완료되면 학급 코드와 출석 번호 입장 화면이 자동으로 열립니다.
+            </p>
+          </div>
+
+          <form
+            onSubmit={handleSwitchClass}
+            className="max-w-sm mx-auto flex items-center gap-2 pt-1"
+          >
+            <input
+              type="text"
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value)}
+              placeholder="선생님께 받은 학급 코드 입력"
+              className="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-slate-200 focus:border-sky-500 focus:outline-none text-xs md:text-sm font-bold uppercase"
+            />
+            <button
+              type="submit"
+              disabled={searchingCode}
+              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-white text-xs md:text-sm font-extrabold shrink-0"
+            >
+              {searchingCode ? '검색...' : '코드 입장'}
+            </button>
+          </form>
+
+          {errorMsg && <p className="text-xs font-bold text-rose-600">⚠️ {errorMsg}</p>}
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={onEnterTeacherPortal}
+              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-700 hover:to-sky-700 text-white font-extrabold text-sm shadow-lg transition"
+            >
+              <Sparkles className="w-4 h-4" />
+              교사 회원가입하고 첫 학급 개설하기
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="pt-4 border-t border-slate-100 text-xs text-slate-500">
+            교과서 출처: {TEXTBOOK_SOURCE.fullLabel}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const { config, students } = state;
+  const numbers = Array.from({ length: config.maxStudents }, (_, i) => i + 1);
 
   const handleNumberTap = (num: number) => {
     setErrorMsg('');
@@ -117,18 +254,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setErrorMsg('비밀 그림이 달라요! 다시 골라 보거나 선생님께 초기화를 부탁하세요.');
       setPinDraft([]);
     }
-  };
-
-  const handleSwitchClass = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    const found = findClassroomByCode(codeInput);
-    if (!found) {
-      setErrorMsg(`학급 코드 '${codeInput.toUpperCase()}' 교실을 찾을 수 없어요. 선생님께 코드를 확인해 주세요!`);
-      return;
-    }
-    onSelectClassCode(found.classCode);
-    setCodeInput('');
   };
 
   const authModeBadge =
@@ -315,7 +440,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> 이미 도시를 만든 번호 (예: 1, 5, 12번 샘플 이웃 포함)
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> 이미 도시를 만든 번호
                 </span>
               </div>
               <span>교과서 출처: {TEXTBOOK_SOURCE.fullLabel}</span>

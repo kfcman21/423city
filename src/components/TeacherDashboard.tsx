@@ -19,6 +19,7 @@ import { MISSIONS, TEXTBOOK_SOURCE, WORLD_EVENTS } from '../data/curriculumData'
 import { AppState, AuthMode } from '../types';
 import { calcCityMetrics, exportClassReportCSV, getClassObservatoryProgress } from '../store/gameStore';
 import { getClassroomUrl } from '../store/authStore';
+import { getCloudSyncLabel, isCloudSyncEnabled } from '../lib/oracleApi';
 
 interface TeacherDashboardProps {
   state: AppState;
@@ -513,8 +514,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                 </label>
                 <input
                   type="range"
-                  min={15}
-                  max={35}
+                  min={1}
+                  max={40}
                   value={state.config.maxStudents}
                   onChange={(e) => onUpdateConfig({ maxStudents: Number(e.target.value) })}
                   className="w-full accent-indigo-600"
@@ -557,13 +558,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div className="pt-3 border-t border-slate-100">
                 <button
                   onClick={() => {
-                    if (window.confirm('모든 학생 진행 데이터를 초기 데모 상태로 되돌릴까요?')) {
+                    if (window.confirm('현재 학급의 모든 학생 진행 데이터를 초기화할까요?')) {
                       onResetAll();
                     }
                   }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold border border-rose-200"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> 데모 데이터 초기화
+                  <RefreshCw className="w-3.5 h-3.5" /> 학급 학생 데이터 초기화
                 </button>
               </div>
             </div>
@@ -580,7 +581,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
               <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-sky-900 font-bold flex items-start gap-2 text-left">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
-                  현재 버전은 브라우저 로컬+멀티탭 실시간 동기화로 즉시 동작하며, 추후 Supabase 환경변수를 연결하면 교실 30대 기기 간 원격 실시간 동기화로 확장됩니다.
+                  {isCloudSyncEnabled()
+                    ? `🟢 ${getCloudSyncLabel()}이 활성화되어 교실 30대 기기에서 실시간으로 연동됩니다!`
+                    : '🟡 현재 로컬 브라우저 모드입니다. 서버 API 또는 Supabase를 연결하면 교실 30대 기기 간 원격 실시간 동기화로 확장됩니다.'}
                 </span>
               </div>
             </div>
