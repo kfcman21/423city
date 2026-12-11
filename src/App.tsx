@@ -1032,7 +1032,9 @@ export default function App() {
                           ? 'bg-emerald-50/70 border-emerald-300 hover:shadow-md'
                           : sub?.status === 'pending'
                             ? 'bg-amber-50/70 border-amber-300 hover:shadow-md'
-                            : 'bg-white border-slate-200 hover:border-sky-400 hover:shadow-md'
+                            : sub?.status === 'revision'
+                              ? 'bg-rose-50/80 border-rose-400 hover:shadow-md ring-2 ring-rose-200'
+                              : 'bg-white border-slate-200 hover:border-sky-400 hover:shadow-md'
                     }`}
                   >
                     <div>
@@ -1053,8 +1055,8 @@ export default function App() {
                             <Clock className="w-3 h-3" /> 승인 대기
                           </span>
                         ) : sub?.status === 'revision' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
-                            <AlertCircle className="w-3 h-3" /> 보완 필요
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black animate-pulse">
+                            <AlertCircle className="w-3 h-3" /> 보완 수정하기 →
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-black">
@@ -1064,6 +1066,11 @@ export default function App() {
                       </div>
                       <h3 className="font-extrabold text-sm md:text-base text-slate-800">{mission.title}</h3>
                       <p className="text-xs text-slate-500 mt-0.5">{mission.subtitle}</p>
+                      {sub?.status === 'revision' && (
+                        <p className="mt-2 px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 text-[11px] font-bold text-rose-700">
+                          💬 선생님 피드백: {sub.teacherFeedback || '조금 더 보완해서 다시 제출해 보자!'}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center justify-between text-[11px] font-bold pt-2 border-t border-slate-100">
                       <span className="text-slate-500">{mission.chapterTitle}</span>
